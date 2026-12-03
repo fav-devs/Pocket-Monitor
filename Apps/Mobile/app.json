@@ -142,6 +142,12 @@
       "expo-image",
       "expo-localization",
       "./plugins/with-gles3.js",
+      [
+        "./plugins/with-sondr-handoff.js",
+        {
+          "appGroup": "group.video.sondr.shared"
+        }
+      ],
       "@bacons/apple-targets",
       "./plugins/with-live-activity-fonts.js"
     ],

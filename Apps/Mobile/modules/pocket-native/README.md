@@ -18,6 +18,7 @@ Protocol policy (command building, reply parsing, status decode, watchdog, enabl
 | `PocketHeadMotion` | `PocketHeadMotionModule` | `headmotion.PocketHeadMotionModule` | `ios/HeadMotion`, `android/.../headmotion` |
 | `PocketHands` | `PocketHandsModule` | `hands.PocketHandsModule` | `ios/Hands`, `android/.../hands`, `android/src/main/assets/pocket-hands` |
 | `PocketEdit` | `PocketEditModule` | `edit.PocketEditModule` | `ios/Edit`, `android/.../edit` (face model in `assets/pocket-hands`) |
+| `PocketHandoff` | `PocketHandoffModule` | `handoff.PocketHandoffModule` | `ios/Handoff`, `android/.../handoff` (hand-off to AI Cut, `docs/clip-metadata.md` §6) |
 
 Event names are the full contract names (`onAdvert`, `onDuml`, …), set explicitly with
 `@Event("onX")` because the macros would otherwise strip the `on` prefix.

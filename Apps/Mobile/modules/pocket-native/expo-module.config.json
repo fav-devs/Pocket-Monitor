@@ -14,7 +14,8 @@
       "PocketBackgroundModule",
       "PocketRelayModule",
       "PocketHandsModule",
-      "PocketEditModule"
+      "PocketEditModule",
+      "PocketHandoffModule"
     ]
   },
   "android": {
