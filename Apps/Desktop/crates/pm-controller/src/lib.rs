@@ -37,6 +37,7 @@ pub mod gesture;
 pub mod gimbal;
 pub mod hand;
 pub mod handnet;
+pub mod handoff;
 pub mod homewifi;
 pub mod input;
 pub mod keys;

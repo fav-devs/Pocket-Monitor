@@ -92,6 +92,8 @@
     "allow-media-cache-clear",
     "allow-media-sidecar",
     "allow-markers-save",
+    "allow-handoff-status",
+    "allow-handoff-send",
     "allow-player-state",
     "allow-player-toggle",
     "allow-player-seek",

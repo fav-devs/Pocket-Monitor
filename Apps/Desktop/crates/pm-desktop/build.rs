@@ -91,6 +91,8 @@ const APP_COMMANDS: &[&str] = &[
     "media_cache_clear",
     "media_sidecar",
     "markers_save",
+    "handoff_status",
+    "handoff_send",
     "player_state",
     "player_toggle",
     "player_seek",

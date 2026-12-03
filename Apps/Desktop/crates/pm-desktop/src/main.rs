@@ -22,6 +22,7 @@ mod diagnostics;
 mod gamepad;
 mod gestures;
 mod glass;
+mod handoff;
 mod input;
 mod keys;
 mod known;
@@ -333,6 +334,8 @@ fn main() {
             media::media_resume_live,
             media::media_sidecar,
             media::markers_save,
+            handoff::handoff_status,
+            handoff::handoff_send,
             media::media_cache_size,
             media::media_cache_clear,
             player::player_state,
