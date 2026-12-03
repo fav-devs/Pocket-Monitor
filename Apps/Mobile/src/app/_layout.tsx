@@ -17,6 +17,7 @@ import { CameraProvider } from '@/camera';
 import { isWideWindow } from '@/constants/layout';
 import { AppThemeProvider, useTheme } from '@/constants/theme';
 import { PhoneGesturesHost } from '@/features/gestures/PhoneGesturesHost';
+import { HandoffHost } from '@/features/handoff/HandoffHost';
 import { MarkerHost } from '@/features/markers/MarkerHost';
 import { AppShell } from '@/features/shell/AppShell';
 import { FeedSharingHost } from '@/features/watcher/useFeedSharing';
@@ -79,6 +80,8 @@ function RootLayoutInner() {
               <PhoneGesturesHost />
               {/* Takes, their markers and matching them with camera files; sidecars on this device. */}
               <MarkerHost />
+              {/* Clips and sidecars to AI Cut after downloads (Settings → Media), and its toast. */}
+              <HandoffHost />
             </BottomSheetModalProvider>
           </CameraProvider>
         </ThemeProvider>

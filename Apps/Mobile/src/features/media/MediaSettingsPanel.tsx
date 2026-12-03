@@ -1,4 +1,5 @@
 import {
+  AiVideoIcon,
   AlertCircleIcon,
   ArrowUpDownIcon,
   AudioWave01Icon,
@@ -9,6 +10,7 @@ import {
   CloudUploadIcon,
   ColorsIcon,
   FileVideoIcon,
+  InboxUploadIcon,
   Flag02Icon,
   Folder01Icon,
   GridViewIcon,
@@ -27,7 +29,7 @@ import {
 } from '@hugeicons/core-free-icons';
 import type { IconSvgElement } from '@hugeicons/react-native';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import { useCameraSession } from '@/camera';
 import { Button } from '@/components/button';
 import { Icon } from '@/components/icon';
@@ -37,6 +39,9 @@ import { Squircle } from '@/components/squircle';
 import { TextField } from '@/components/text-field';
 import { fonts, spacing, type ThemeColors, useTheme, useThemedStyles } from '@/constants/theme';
 import { defaultMediaPreferences, useMediaPreferences, type MediaPreferences } from '@/state/media';
+import { type HandoffMode, modeTitles, waitingLabel, waitingClipCount, HANDOFF_MODES } from '@/core/handoff';
+import { discardWaiting, handoffAvailability, sendWaiting, useHandoffAvailability } from '@/features/handoff/handoff';
+import { useHandoff } from '@/state/handoff';
 import { BatchRow } from './DeliveryQueue';
 import { deliveryPlatform } from './deliveryPlatform';
 import { useDelivery } from './deliveryStore';
@@ -154,6 +159,24 @@ export default function MediaSettingsPanel() {
     <SwitchRow icon={icon} title={title} value={prefs[key] as boolean} onChange={(v) => set(key, v as MediaPreferences[K])} disabled={extra?.disabled} tag={extra?.tag} last={extra?.last} />
   );
   const frameioOn = prefs.frameioEnabled || demo;
+  // Send to AI Cut (docs/clip-metadata.md §6).
+  const handoffMode = useHandoff((s) => s.mode);
+  const setHandoffMode = useHandoff((s) => s.setMode);
+  const waiting = useHandoff((s) => waitingClipCount(s.outbox));
+  const sendingNow = useHandoff((s) => s.outbox.entries.some((e) => e.status === 'sending'));
+  const route = useHandoffAvailability((s) => s.value);
+  useEffect(() => {
+    void handoffAvailability(true);
+  }, []);
+  // One line only where the operator would otherwise be surprised.
+  const handoffHelp =
+    route?.route === 'share' && Platform.OS === 'ios'
+      ? 'Share sheet only in this build'
+      : route?.route === 'intent' && handoffMode === 'automatic'
+        ? 'Android asks before each send'
+        : route?.route === 'folder' && route.inbox
+          ? route.inbox
+          : undefined;
 
   return (
     <View style={styles.panel}>
@@ -265,6 +288,31 @@ export default function MediaSettingsPanel() {
           }
           last
         />
+      </SettingsGroup>
+
+      <SettingsGroup label="AI Cut">
+        <ChoiceRow<HandoffMode>
+          icon={AiVideoIcon}
+          title="Send to AI Cut"
+          help={handoffHelp}
+          value={handoffMode}
+          onChange={setHandoffMode}
+          options={HANDOFF_MODES.map((m) => ({ value: m, label: modeTitles[m] }))}
+          last={waiting === 0}
+        />
+        {waiting > 0 ? (
+          <SettingsRow
+            icon={InboxUploadIcon}
+            title={waitingLabel(waiting)}
+            accessory={
+              <View style={styles.actions}>
+                <TextAction title="Clear" tone="muted" label="Clear what waits for AI Cut" onPress={() => void discardWaiting()} disabled={sendingNow} />
+                <TextAction title="Send" label={`Send ${waiting} to AI Cut`} onPress={() => void sendWaiting()} disabled={sendingNow} />
+              </View>
+            }
+            last
+          />
+        ) : null}
       </SettingsGroup>
 
       <SettingsGroup label="Delivery queue">
@@ -436,5 +484,6 @@ function createStyles(colors: ThemeColors) {
     signOut: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, minHeight: 44 },
     signOutLabel: { fontFamily: fonts.semibold, fontSize: 14, color: colors.destructive },
     project: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 12, minHeight: 44 },
+    actions: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 4 },
   };
 }

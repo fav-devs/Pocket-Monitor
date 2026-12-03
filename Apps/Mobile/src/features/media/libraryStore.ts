@@ -85,6 +85,16 @@ interface MediaLibraryState {
   setCameraName: (name: string | null) => void;
 }
 
+/** Called when a download from the camera lands (not for a file already on this device). */
+export type DownloadLandedListener = (id: string, localUri: string) => void;
+const landedListeners = new Set<DownloadLandedListener>();
+
+/** Hears every download from the camera that lands (the hand-off to AI Cut). Returns the unsubscribe. */
+export function onDownloadLanded(listener: DownloadLandedListener): () => void {
+  landedListeners.add(listener);
+  return () => landedListeners.delete(listener);
+}
+
 const inflight = new Map<string, Promise<string>>();
 const thumbAsked = new Set<string>();
 const preparingJobs = new Map<string, Promise<MediaPlaybackSource | null>>();
@@ -272,6 +282,13 @@ export const useMediaLibrary = create<MediaLibraryState>()((set, get) => {
           // The Phone tab lists every clip this app saved (the demo saves a record, no footage).
           const listed = get().items.find((i) => i.id === id);
           if (listed) usePhoneMedia.getState().record({ ...listed, thumbnailUrl: listed.thumbnailUrl ?? get().thumbs[id] }, uri, get().cameraName ?? undefined);
+          landedListeners.forEach((l) => {
+            try {
+              l(id, uri);
+            } catch {
+              // A listener's failure is its own.
+            }
+          });
           return uri;
         })
         .finally(() => {

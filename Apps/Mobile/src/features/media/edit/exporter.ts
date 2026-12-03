@@ -19,6 +19,7 @@ import { useMediaLibrary } from '../libraryStore';
 import { bakeEditCube, registerNativeCube } from './cubes';
 import { exportSidecarFor } from '@/features/markers/sidecarFor';
 import { writeLibrarySidecar } from '@/features/markers/sidecarFiles';
+import { handoffExport } from '@/features/handoff/handoff';
 
 export interface ExportRequest {
   item: CameraMediaItem;
@@ -132,10 +133,14 @@ export const useEditExport = create<ExportStore>()((set, get) => {
         if (outputUri) {
           await deliveryPlatform.saveToPhotos([{ uri: outputUri, fileName: outputUri.split('/').pop() ?? 'edit.mp4', mimeType: 'video/mp4' }]);
           // Its markers, moved by the trim, stay in the app's library (Photos takes no sidecar).
-          const sidecar = exportSidecarFor(req.item, req.edit.trim, outputUri.split('/').pop() ?? 'edit.mp4');
+          const exportName = outputUri.split('/').pop() ?? 'edit.mp4';
+          const sidecar = exportSidecarFor(req.item, req.edit.trim, exportName);
           await writeLibrarySidecar(sidecar.fileName, sidecar.json);
+          // Settings → Media → "Send to AI Cut": Automatic copies it into AI Cut's inbox now; Ask
+          // (and Android) keep the file for the batch that waits.
+          const kept = await handoffExport(outputUri, exportName, sidecar).catch(() => false);
           // The library holds its own copy now.
-          void deliveryPlatform.discard(outputUri);
+          if (!kept) void deliveryPlatform.discard(outputUri);
         }
         alive(id);
         dispatch({ type: 'done', outputUri: outputUri ?? '' });

@@ -1,4 +1,4 @@
-import { Folder01Icon, Tick02Icon } from '@hugeicons/core-free-icons';
+import { AiVideoIcon, Folder01Icon, Tick02Icon } from '@hugeicons/core-free-icons';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import type { CameraMediaItem } from '@/camera';
@@ -18,6 +18,7 @@ import { type ExportOptions, mediaExporter } from './export';
 import { byteLabel, isLogColor } from './format';
 import { type FrameioProject, useFrameioAccount } from './frameio';
 import { Busy, SwitchRow, Tag, TextAction } from './MediaChips';
+import { sendItems } from '@/features/handoff/handoff';
 
 const copy = {
   convertUnavailableHelp: 'Needs a D-Log or D-Log2 clip.',
@@ -147,10 +148,21 @@ export function DeliverySheet({
               subtitle={d.subtitle}
               chevron
               disabled={!d.enabled}
-              last={i === destinations.length - 1}
+              last={i === destinations.length - 1 && !anyVideo}
               onPress={() => setDestination(d.id)}
             />
           ))}
+          {anyVideo ? (
+            <SettingsRow
+              icon={AiVideoIcon}
+              title="Send to AI Cut"
+              last
+              onPress={() => {
+                onClose();
+                void sendItems(items, session.media);
+              }}
+            />
+          ) : null}
         </View>
       ) : (
         <View style={styles.sections}>

@@ -1,4 +1,5 @@
 import {
+  AiVideoIcon,
   AlertCircleIcon,
   ArrowLeft01Icon,
   ArrowUpDownIcon,
@@ -54,6 +55,9 @@ import { Chip } from '@/components/chip';
 import { emptyMetaFilter, matchesQuery, metaFilterCount, passesMetaFilter, shootSectionOf, tagsIn, type MetaFilter } from '@/features/markers/library';
 import { ExportMarkersSheet, ShootSheet, TagSheet } from '@/features/markers/MetaSheets';
 import { metaOf, useActiveShoot, useClipMeta } from '@/state/clipMeta';
+import { waitingClipCount, waitingLabel } from '@/core/handoff';
+import { sendItems, sendWaiting } from '@/features/handoff/handoff';
+import { useHandoff } from '@/state/handoff';
 
 const copy = {
   emptyPull: 'Pull to refresh.',
@@ -204,6 +208,9 @@ export default function MediaLibraryScreen() {
   const clipMeta = useClipMeta((s) => s.clips);
   const shoots = useClipMeta((s) => s.shoots);
   const activeShoot = useActiveShoot();
+  // Clips waiting for AI Cut (Ask, Android, or a failed send).
+  const aiCutWaiting = useHandoff((s) => waitingClipCount(s.outbox));
+  const aiCutSending = useHandoff((s) => s.outbox.entries.some((e) => e.status === 'sending'));
 
   // Listing pauses live view on the camera, so it runs only while the Camera tab is shown.
   useEffect(() => {
@@ -494,6 +501,15 @@ export default function MediaLibraryScreen() {
           </Text>
         </View>
       ) : null}
+      {aiCutWaiting > 0 && !lib.selecting ? (
+        <View style={styles.notice}>
+          <Icon icon={AiVideoIcon} size={16} color={colors.mutedForeground} />
+          <Text style={[styles.noticeText, { color: colors.mutedForeground }]} numberOfLines={1}>
+            {waitingLabel(aiCutWaiting)}
+          </Text>
+          <TextAction title="Send" label={`Send ${aiCutWaiting} to AI Cut`} disabled={aiCutSending} onPress={() => void sendWaiting()} />
+        </View>
+      ) : null}
     </>
   );
 
@@ -626,6 +642,15 @@ export default function MediaLibraryScreen() {
           { label: 'Move to shoot', icon: Folder01Icon, onPress: () => setMetaSheet('move') },
           { label: 'Tags', icon: Tag01Icon, onPress: () => setMetaSheet('tags') },
           { label: 'Export markers', icon: FileExportIcon, onPress: () => setMetaSheet('export') },
+          {
+            label: 'Send to AI Cut',
+            icon: AiVideoIcon,
+            onPress: () => {
+              setMetaSheet(null);
+              lib.endSelection();
+              void sendItems(metaItems, onPhoneTab ? null : session.media);
+            },
+          },
         ]}
       />
       <ShootSheet
