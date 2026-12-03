@@ -92,6 +92,28 @@ Spec and AI Cut mapping: `../../docs/clip-metadata.md` (sidecar v1, schema
 - Marker labels and notes are never logged; they leave the device only in a sidecar or export the
   operator makes.
 
+## Hand-off to AI Cut
+
+Spec: `../../docs/clip-metadata.md` §6 (batch folder + `handoff.json`, routes, modes, signing).
+
+- `src/core/handoff/`: pure and tested — manifest (`handoff.json` v1), batch planning (videos
+  only, unique names, sidecar names), `DownloadSession` (a run of downloads is one batch), the
+  outbox (pending / sending / sent / failed, restore, prune) and the Off / Ask / Automatic rules.
+- `src/state/handoff.ts`: mode and outbox, persisted (`pm.handoff.v1`).
+- `src/features/handoff/`: `handoff.ts` (`sendItems` for Library / playback, `handoffExport` from
+  the editor exporter, `afterDownloadSession`, `sendWaiting`, the toast store), `HandoffHost`
+  (root layout: follows `onDownloadLanded`, draws "Send N to AI Cut"), `sender.ts` (iOS App Group
+  inbox, Android intent, share-sheet fallback) and `sender.web.ts` (desktop `handoff_send`;
+  browser stand-in).
+- Native: `PocketHandoff` in `modules/pocket-native` (iOS `ios/Handoff`: App Group inbox,
+  clone / copy, `sondr://import`; Android `android/.../handoff`: staging, explicit
+  `ACTION_SEND_MULTIPLE` to `video.sondr.app`, chooser fallback). `plugins/with-sondr-handoff.js`
+  adds `sondr` to `LSApplicationQueriesSchemes` and the App Group entitlement only when the build
+  can be signed with it (`POCKET_SONDR_APP_GROUP=1`, the `entitlement` option, or
+  `ios.appleTeamId`).
+- UI: Settings → Media → AI Cut (mode, waiting batches), Library → Select → More → Send to AI Cut,
+  the playback share sheet's Send to AI Cut, the library's "N waiting for AI Cut".
+
 ## Commands
 
 ```bash

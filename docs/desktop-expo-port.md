@@ -386,6 +386,7 @@ natively). There are also 24 keyboard rows (7 missing on mobile web) and 11 game
 | U7 | Watchdog repairs held while the library or player is open | `view.rs` `sync_repair_blocked` | PARTIAL | R | |
 | U8 | **Cache**: `<cache>/OpenPocketCine/media/<camera>/{thumbs,files,play,index.json,favorites.json}`. Storage tab shows the size and offers **Clear**, and names the LUT folder. | `opc-media/cache.rs`, `sheets.rs` `storage_rows` | PARTIAL `features/settings/sections/StorageSection.tsx` (Clear Cache) | R + W | Thumbnails served to W by a custom protocol (§3.5). |
 | U9 | Thumbnails over `/v2?storage=N&path=…` on port 80, decoded with zune-jpeg on the media worker | `opc-media/http.rs`, `thumbs.rs`, `worker.rs` | MISSING | R | |
+| U10 | **Send to AI Cut** (new in the port): Off / Ask / Automatic in Settings → Media; Library → Select → More and the playback share sheet send by hand. A batch is `<Videos>/Sondr/Inbox/<id>/` (clips hard-linked from the cache, else copied; sidecars; `handoff.json`) through `.partial-<id>/` and a rename | none | YES `features/handoff/` (shared web layer decides when) | W + R (`pm_controller::handoff`, `pm-desktop/src/handoff.rs`: `handoff_status`, `handoff_send`) | `docs/clip-metadata.md` §6. Clips are found by media id in the cache, so they are downloaded first. Not run on Windows / macOS yet. |
 
 ### 1.V Player
 

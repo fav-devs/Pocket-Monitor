@@ -2,8 +2,8 @@
 
 Pocket Monitor lets the operator mark moments while recording, tag and annotate clips, group them
 into shoots, and hand all of it to an editor next to the clip. This document is the spec of the
-sidecar file (format v1) and of how the app fills it. AI Cut (Sondr) is the first reader; the
-import mapping at the end is a proposal for it.
+sidecar file (format v1) and of how the app fills it. AI Cut (Sondr) is the first reader: §6 is
+the hand-off that delivers clips and sidecars to it, and how AI Cut maps them onto its model.
 
 Code: `Apps/Mobile/src/core/markers/` (pure, tested), `src/state/clipMeta.ts` (storage),
 `src/features/markers/` (capture, UI, files). Desktop: `pm_controller::sidecar`,
@@ -148,6 +148,7 @@ Rules:
 | Saved to Photos | Photos takes no sidecar: the copy in `Documents/Sidecars/` (and the app's storage) keeps it. |
 | Exported from the clip editor | `<export name>.pocketmeta.json` in `Documents/Sidecars/`, markers moved back by the trim start and those outside the trim dropped, `clip.derivedFrom` set. |
 | Shared | The share sheet gets the clip, then its sidecar (Settings → Media → **Send markers file**, on by default). On web both download. |
+| Sent to AI Cut | Into the batch beside the clip (§6), with `handoff.json`. |
 | Web (browser) | No file system: sidecars travel through share / download only. |
 
 A clip copied in with a sidecar beside it takes that sidecar's metadata (markers merged by id).
@@ -166,35 +167,111 @@ downloads, the desktop saves to `Videos/Pocket Monitor/Markers/` (never over an 
 
 Timecodes are non-drop at the clip's rate rounded to a whole number.
 
-## 6. AI Cut import (proposal)
+## 6. Hand-off to AI Cut
 
-Nothing here is implemented in AI Cut yet; it is how the sidecar maps onto its model
-(`packages/editor-core/src/model/{media,timeline}.ts`).
+Pocket Monitor delivers clips with their sidecars to AI Cut (Sondr) as **batches**. Pocket Monitor
+is the sender and is implemented; the receiver lives in AI Cut.
+
+Code: `Apps/Mobile/src/core/handoff/` (manifest, batch planning, outbox, modes; pure, tested),
+`src/state/handoff.ts` (mode and outbox, key `pm.handoff.v1`), `src/features/handoff/`
+(orchestration, toast, `sender.ts` for phones, `sender.web.ts` for desktop and browser),
+`modules/pocket-native/{ios/Handoff,android/…/handoff}/PocketHandoffModule.*`,
+`plugins/with-sondr-handoff.js`. Desktop: `pm_controller::handoff` (the writer) and
+`pm-desktop/src/handoff.rs` (`handoff_status`, `handoff_send`).
+
+### 6.1 The batch
+
+One folder per batch:
+
+```
+<inbox>/<id>/
+  DJI_20261203_0001.MP4
+  DJI_20261203_0001.pocketmeta.json
+  handoff.json
+```
+
+`handoff.json` (format `pocket-monitor.handoff`, version 1):
+
+```json
+{
+  "format": "pocket-monitor.handoff",
+  "version": 1,
+  "id": "6f1c2d3e-…",
+  "createdAt": "2026-12-03T10:15:00.000Z",
+  "source": { "app": "Pocket Monitor", "appVersion": "1.4.0", "platform": "ios" },
+  "items": [
+    { "clip": "DJI_20261203_0001.MP4", "sidecar": "DJI_20261203_0001.pocketmeta.json",
+      "sizeBytes": 412345678, "shootFolder": "Client/Day 1" }
+  ]
+}
+```
+
+- `id` is a UUID; it names the folder and is the batch's identity (AI Cut dedupes on it).
+- `platform` is `ios`, `android`, `windows`, `macos` or `linux`.
+- `shootFolder` is the sidecar's `shoot.folderPath`, else `shoot.name`, else `null` (empty, `.`
+  and `..` path parts dropped).
+- Only videos are sent; photos are skipped. Every clip carries its sidecar (the app always has
+  one: at least the clip's identity), so `sidecar` is `null` only for a manifest written by
+  another sender.
+- File names are unique within a batch (`name (2).MP4`, case-insensitive).
+- Atomic: a sender writes `<inbox>/.partial-<id>/` and renames it to `<inbox>/<id>/` when every
+  file is in. AI Cut ignores `.partial-*` folders and reads `handoff.json` last.
+
+### 6.2 Routes
+
+| Platform | Route | Details |
+| --- | --- | --- |
+| iOS | App Group `group.video.sondr.shared`, `<container>/Inbox/` | Each clip cloned (APFS `clonefile`), else copied after a free-space check (clip size + 200 MB). Then `sondr://import?source=pocketmonitor&batch=<id>` (`LSApplicationQueriesSchemes` has `sondr`). Not installed: the batch stays in the inbox ("AI Cut isn't installed · clips wait in its inbox"). No App Group in this build: the share sheet, one clip then its sidecar. |
+| Android | Explicit `ACTION_SEND_MULTIPLE` to `video.sondr.app` | Type `*/*`; `EXTRA_STREAM` = content URIs [clip, sidecar, …, `handoff.json`], the same in `ClipData`; `FLAG_GRANT_READ_URI_PERMISSION`; extra `video.sondr.extra.SOURCE = "pocketmonitor"`. URIs come from expo-sharing's FileProvider (`${applicationId}.SharingFileProvider`). Files are staged under `cache/handoff/<id>/` by hard link (else copy) so their display names match the manifest; staging older than 48 h is removed. `<queries><package android:name="video.sondr.app"/>` in the module manifest. Not installed: the chooser. |
+| Windows / macOS / Linux | `<Videos>/Sondr/Inbox/` | Videos = `FOLDERID_Videos`, `~/Movies`, XDG videos. Clips hard-linked from the media cache when on the same volume, else copied. The clip must be downloaded first (Rust finds it by media id). No free-space check: a full disk fails the copy and the partial folder is removed. |
+| Browser | Stand-in | Writes nothing; for screenshots and UI checks. |
+
+### 6.3 When batches are made
+
+Settings → Media → **Send to AI Cut**: Off (default) / Ask / Automatic.
+
+- **Automatic**: every run of downloads from the camera (it ends when nothing has been downloading
+  for 2.5 s) becomes one batch, and every editor export becomes its own batch. Written to the inbox
+  without opening AI Cut. On Android, where a send opens another app, nothing is sent on its own:
+  the "Send N to AI Cut" toast appears instead (as on iOS without the App Group).
+- **Ask**: the same batches wait in the outbox and the toast "Send N to AI Cut" offers to send
+  them. Sending sends everything waiting as one batch.
+- **Off**: nothing is collected. Manual sending still works.
+- **Manually**, in any mode: Library → Select → More → **Send to AI Cut**, and the playback share
+  menu (**Send to AI Cut**). Clips not yet on the device are downloaded first. On iOS a manual
+  send opens AI Cut; an automatic one does not.
+
+Waiting batches show as "N waiting for AI Cut" in the library and in Settings → Media (Send /
+Clear). In Automatic, a batch a restart cut short is written again on the next start (iOS with the App Group, desktop). Sent batches
+are kept 14 days (at most 30); at most 50 wait.
+
+### 6.4 Signing (iOS)
+
+The App Group entitlement must be in Pocket Monitor's provisioning profile, so it is added only
+when the build can be signed with it: `POCKET_SONDR_APP_GROUP=1` at prebuild, or the plugin
+option `"entitlement": true`, or `ios.appleTeamId` set in `app.json` (and `entitlement` not
+`false`). Without it the app builds and signs as before and uses the share sheet. To turn it on:
+
+1. In the Apple Developer account that signs both apps, create the App Group
+   `group.video.sondr.shared` and add it to both App IDs (Pocket Monitor and AI Cut).
+2. Regenerate the profiles, set `ios.appleTeamId` (or `POCKET_SONDR_APP_GROUP=1`) and prebuild.
+3. AI Cut registers the `sondr` URL scheme and reads `<container>/Inbox/`.
+
+The group goes on the app target only; the widget keeps its own group.
+
+### 6.5 How AI Cut maps the sidecar
+
+How the sidecar maps onto AI Cut's model (`packages/editor-core/src/model/{media,timeline}.ts`):
 
 | Sidecar | AI Cut |
 | --- | --- |
 | `markers[]` | **Clip markers** on the media asset, in source time: a new optional `MediaAssetData.markers?: { id; time: MediaTime; label?; tag?; color? }[]` (`MediaTime` = `round(time × 120 000)` ticks). Like `beatMarkers` on audio elements they stay in source time, so trims, splits and speed changes keep them on the picture; the timeline draws those inside a `VideoElement`'s `trimStart … sourceDuration − trimEnd` on the clip. "Add to scene" could also turn them into scene `Bookmark`s (`note` = label, `color`). |
 | `tags`, marker tags | Library filters (a new `MediaAssetData.tags?: string[]`), searchable. |
-| `shoot.folderPath` (else `shoot.name`) | Media folders: `folderName`, nested by `/`. |
+| `shoot.folderPath` (else `shoot.name`), `shootFolder` | Media folders: `folderName`, nested by `/`. |
 | `rating`, `favorite` | Library rating / favourite filters. |
 | `notes` | The asset's description. |
 | `take.number`, `clip.camera` | Shown in the asset's info; `"Take 3"` as a default name suffix. |
 | `clip.fileName`, `clip.sizeBytes` | Dedupe: the same camera file imported twice is one asset. |
-
-Routes from Pocket Monitor to AI Cut:
-
-- **iOS: App Group shared container.** Both apps under one team share an App Group
-  (`group.<team id>.video.shared`). Pocket Monitor writes `Inbox/<shoot folder>/<clip>` and its
-  `.pocketmeta.json` there and opens `sondr://import?source=pocketmonitor`; AI Cut imports what is
-  in the inbox. Needs the entitlement on both apps (Pocket Monitor's `ios.appleTeamId` is not set
-  yet).
-- **Android: share intent.** `ACTION_SEND_MULTIPLE` with the clip (`video/*`) and the sidecar
-  (`application/json`) and read grants; AI Cut's share target reads both. Or
-  `sondr://import?clip=<content uri>&meta=<content uri>` with `FLAG_GRANT_READ_URI_PERMISSION`.
-- **Desktop.** A drop folder `Videos\Sondr\Inbox\<shoot folder>\` that AI Cut's local server
-  watches (it already keeps projects under `Videos\Sondr`), or the **companion**: a file offer
-  with `purpose: "pocket.clip"`, the clip as the file and the sidecar JSON in `FileMeta.info`
-  (the same transport `originals.ts` and `deliveries.ts` use).
 
 ## 7. Verify on hardware
 
@@ -210,3 +287,13 @@ Web preview and tests prove the logic, not the camera. On a phone with a Pocket 
 6. Share: the share sheet offers the clip then the sidecar.
 7. Desktop: download a clip; the sidecar is beside it in the media cache; Export markers writes to
    `Videos/Pocket Monitor/Markers`; import the FCPXML / EDL into Final Cut / Resolve.
+8. Hand-off, Ask: download two clips; one toast "Send 2 to AI Cut"; Send. iOS (App Group build):
+   `Inbox/<id>/` in the shared container holds both clips, both sidecars and `handoff.json`, no
+   `.partial-` left; AI Cut opens on a manual send only. Android: AI Cut receives three or more
+   streams with read access; without AI Cut, the chooser. Desktop: `Videos/Sondr/Inbox/<id>/`,
+   clips hard-linked (same inode as the cache) when on one volume.
+9. Hand-off, Automatic: download clips, export from the editor; batches appear without a prompt
+   (iOS, desktop) or the toast appears (Android). Kill the app mid-send; relaunch; the batch
+   completes once.
+10. iOS build without the App Group: Settings → Media shows "Share sheet only in this build"; Send
+    opens the share sheet.
