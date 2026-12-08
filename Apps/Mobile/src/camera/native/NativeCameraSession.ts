@@ -1992,6 +1992,8 @@ export class NativeCameraSession implements CameraSession {
     const token = this.motionToken;
     const started = this.now();
     const wire = attitude.wire;
+    // Pocket 3 continuous native pitch: every target of the run goes beside the pitch at Start.
+    const reference = attitude.nativePitchTenthDeg != null ? attitude.nativePitchTenthDeg / 10 : null;
     const program = this.program;
     const finalPoint = program.c ?? program.b!;
     this.syncProgramState({ status: 'preparing', progress: 0, error: undefined });
@@ -2019,7 +2021,7 @@ export class NativeCameraSession implements CameraSession {
           fail('Motion Control stopped: lost gimbal feedback');
           return false;
         }
-        const frame = moveFrame(move, wire, pose);
+        const frame = moveFrame(move, wire, pose, reference);
         if (!frame) {
           fail('Motion Control stopped: a point is out of reach');
           return false;

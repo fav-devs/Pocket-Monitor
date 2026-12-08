@@ -41,3 +41,17 @@ export function nativePitchTarget(wire: GimbalNativePitchWire, target: number, r
   if (Math.abs(offset) > NATIVE_PITCH_MAX_OFFSET_DEG) return null;
   return reference + offset;
 }
+
+/**
+ * The native pitch to send for `target` while the gimbal reports `live` (OpenCine
+ * `GimbalNativePitchWire.wireDeg`, `f1e46d00`). `wrapped` folds a continuous target back into
+ * ±180°, so its bytes match a wrapped one. `continuous` sends the target as is when it lies within
+ * `NATIVE_PITCH_MAX_OFFSET_DEG` of `live`; otherwise null (the move stops).
+ */
+export function nativePitchWireDeg(wire: GimbalNativePitchWire, target: number, live: number): number | null {
+  if (!Number.isFinite(target) || !Number.isFinite(live)) return null;
+  if (wire === 'wrapped') return target >= -180 && target <= 180 ? target : wrapAngle(target);
+  const [lo, hi] = nativePitchRange(wire);
+  if (live < -180 || live > 180 || target < lo || target > hi) return null;
+  return Math.abs(wrapAngle(target - live)) <= NATIVE_PITCH_MAX_OFFSET_DEG ? target : null;
+}

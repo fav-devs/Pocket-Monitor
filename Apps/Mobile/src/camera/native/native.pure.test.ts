@@ -273,6 +273,28 @@ describe('Motion Control planning', () => {
     const f = moveFrame({ yawDeg: 90, nativePitchDeg: 0, durationS: 2 }, 'wrapped', { yawDeg: 0, nativePitchDeg: 0 });
     expect(f).toMatchObject({ cmdSet: 0x04, cmdId: 0x14 });
   });
+
+  // OpenCine f1e46d00 `programmedTargetsAreSentBesideTheStartReference` (OpenPocketCine#621).
+  it('sends Pocket 3 continuous targets beside the native pitch at Start', () => {
+    const tenths = (f: DumlFrame | null) => (f ? ((f.payload[4] | (f.payload[5] << 8)) << 16) >> 16 : null);
+    const start = { yawDeg: 0, nativePitchDeg: 174.4 };
+    const b = { yawDeg: 30, nativePitchDeg: -170, durationS: 2 };
+    const mid = { yawDeg: 15, nativePitchDeg: -177.8, durationS: 2 };
+    for (const [move, continuous, wrapped] of [
+      [b, 1900, -1700],
+      [mid, 1822, -1778],
+    ] as const) {
+      expect(tenths(moveFrame(move, 'continuous', start, 174.4))).toBe(continuous);
+      expect(tenths(moveFrame(move, 'wrapped', start, 174.4))).toBe(wrapped);
+      expect(moveFrame(move, 'wrapped', start, 174.4)?.payload).toEqual(moveFrame(move, 'wrapped', start)?.payload);
+    }
+    // The gimbal crossed the wrap and reports −178.3°: the target stays on the Start side.
+    const crossed = { yawDeg: 10, nativePitchDeg: -178.3 };
+    expect(tenths(moveFrame(mid, 'continuous', crossed, 174.4))).toBe(1822);
+    expect(tenths(moveFrame(mid, 'continuous', crossed)), 'beside live alone: the long way').toBe(-1778);
+    expect(moveFrame(b, 'continuous', start, 250)).toBeNull();
+    expect(moveFrame(b, 'continuous', { yawDeg: 0, nativePitchDeg: 20 }, 174.4), 'gimbal far from target').toBeNull();
+  });
 });
 
 describe('scan list', () => {

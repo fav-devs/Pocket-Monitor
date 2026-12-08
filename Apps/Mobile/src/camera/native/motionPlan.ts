@@ -14,7 +14,7 @@
 import { Commands } from '@/core/commands/commands';
 import type { DumlFrame } from '@/core/duml/frame';
 import { GimbalPath, type GimbalProgram, GimbalProgramCurve, type GimbalWaypoint, Programs } from '@/core/gimbal/program';
-import { type GimbalNativePitchWire, nativePitchTarget } from '@/core/gimbal/reach';
+import { type GimbalNativePitchWire, nativePitchTarget, nativePitchWireDeg } from '@/core/gimbal/reach';
 
 export const APPROACH_STEP_MAX_DEG = 120;
 export const APPROACH_RATE_DEG_S = 120;
@@ -121,14 +121,27 @@ export function smoothMoveAt(curve: GimbalProgramCurve, t: number): { yawDeg: nu
 /**
  * Validated `0x04/0x14` frame for a move, or null when the core refuses it (out of reach,
  * duration off the tenth grid, or a ≥180° pan delta from the live pose).
+ *
+ * `reference` is the reported native pitch at Start (OpenCine `f1e46d00`): on the Pocket 3's
+ * continuous wire every target of the take goes beside it, then must lie within the tilt reach of
+ * the live pitch. Beside the live pitch alone, a gimbal that has crossed ±180° mid-take (reporting
+ * −178.3° from a +174.4° start) would be sent −177.8° instead of +182.2°: the long way into its
+ * limit. Without a reference the target goes beside the live pitch, as before.
  */
 export function moveFrame(
   move: { yawDeg: number; nativePitchDeg: number; durationS: number },
   wire: GimbalNativePitchWire,
   live: { yawDeg: number; nativePitchDeg: number } | null,
+  reference?: number | null,
 ): DumlFrame | null {
   if (live && Math.abs(move.yawDeg - live.yawDeg) >= 180) return null;
-  const pitch = live ? nativePitchTarget(wire, move.nativePitchDeg, live.nativePitchDeg) : move.nativePitchDeg;
+  let pitch: number | null = move.nativePitchDeg;
+  if (live && reference != null) {
+    const around = nativePitchTarget(wire, move.nativePitchDeg, reference);
+    pitch = around == null ? null : nativePitchWireDeg(wire, around, live.nativePitchDeg);
+  } else if (live) {
+    pitch = nativePitchTarget(wire, move.nativePitchDeg, live.nativePitchDeg);
+  }
   if (pitch == null) return null;
   const duration = Math.round(move.durationS * 10) / 10;
   return Commands.gimbalTimedTarget(move.yawDeg, pitch, duration, 0, wire);
