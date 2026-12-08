@@ -8,7 +8,9 @@ import type {
   PocketGamepadNativeModule,
   PocketHandsNativeModule,
   PocketHeadMotionNativeModule,
+  PocketKeyInputNativeModule,
   PocketRelayNativeModule,
+  PocketStreamNativeModule,
   PocketVideoNativeModule,
   PocketWifiNativeModule,
 } from './types';
@@ -86,6 +88,11 @@ export const PocketHeadMotion = requireOptionalNativeModule<PocketHeadMotionNati
 export const PocketHands = requireOptionalNativeModule<PocketHandsNativeModule>('PocketHands');
 /** Watcher relay (host and watcher). Null on web and in builds without the module. */
 export const PocketRelay = requireOptionalNativeModule<PocketRelayNativeModule>('PocketRelay');
+
+/** Live streaming over RTMPS from this phone. Null on web and in builds without the module. */
+export const PocketStream = requireOptionalNativeModule<PocketStreamNativeModule>('PocketStream');
+/** Bluetooth remote shutter and volume-key record. Null on web and in builds without the module. */
+export const PocketKeyInput = requireOptionalNativeModule<PocketKeyInputNativeModule>('PocketKeyInput');
 
 /**
  * Server mode (Android foreground service). On iOS the same JS name is the background module

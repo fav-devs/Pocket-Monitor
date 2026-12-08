@@ -6,7 +6,9 @@ import type {
   PocketGamepadNativeModule,
   PocketHandsNativeModule,
   PocketHeadMotionNativeModule,
+  PocketKeyInputNativeModule,
   PocketRelayNativeModule,
+  PocketStreamNativeModule,
   PocketVideoNativeModule,
   PocketWifiNativeModule,
 } from './types';
@@ -29,6 +31,10 @@ export const PocketHands: PocketHandsNativeModule | null =
   typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window ? null : createDemoHands();
 /** Web has no sockets for the relay: the watcher screen runs its demo hosts instead. */
 export const PocketRelay: PocketRelayNativeModule | null = null;
+/** No encoder or RTMPS socket in a browser: live streaming from the phone needs the phone app. */
+export const PocketStream: PocketStreamNativeModule | null = null;
+/** Browsers and the desktop app read media keys from keyboard events (`src/features/remoteShutter`). */
+export const PocketKeyInput: PocketKeyInputNativeModule | null = null;
 /** Server mode is Android-only; the web preview simulates it (src/camera/server/simulated.ts). */
 export const PocketBackground: PocketBackgroundNativeModule | null = null;
 /** No Live Activity / Picture in Picture on web. */

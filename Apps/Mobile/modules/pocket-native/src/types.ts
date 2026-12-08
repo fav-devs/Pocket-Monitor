@@ -680,3 +680,94 @@ export interface PocketHandsNativeModule {
   addListener(event: 'onStatus', cb: (e: HandsStatusEvent) => void): { remove(): void };
   addListener(event: 'onAudio', cb: (e: HandsAudioEvent) => void): { remove(): void };
 }
+
+// ───────────────────────────── PocketStream (live streaming over RTMPS) ─────────────────────────────
+
+/**
+ * `PocketStream.start`: publish the camera's decoded picture (and this phone's microphone) to an
+ * RTMPS server. The destination is parsed in JS (`src/core/streaming/destination.ts`); the native
+ * side only connects. `streamKey` is a secret: native code never logs it and redacts it from any
+ * server text it reports.
+ */
+export interface StreamStartOptions {
+  /** The native video session whose decoded picture is streamed (`VideoSource.sessionId`). */
+  sessionId: string;
+  host: string;
+  port: number;
+  app: string;
+  tcUrl: string;
+  streamKey: string;
+  /** TLS (`rtmps://`); false only for a plain `rtmp://` Custom server. */
+  encrypted: boolean;
+  width: number;
+  height: number;
+  frameRate: number;
+  videoBitrateBps: number;
+  keyframeIntervalSeconds: number;
+  /** Send this phone's microphone (AAC-LC). The JS side asks for the permission first. */
+  audio: boolean;
+  audioBitrateBps: number;
+  audioSampleRate: number;
+  audioChannels: number;
+  /** `fit`: the picture's shape inside the frame (black bars); `centerCrop`: fill (vertical services). */
+  fit: 'fit' | 'centerCrop';
+}
+
+export type StreamPhase = 'connecting' | 'live' | 'reconnecting' | 'ended';
+
+/** `onStatus`: after every change, and about once a second while a stream runs. */
+export interface StreamStatusEvent {
+  phase: StreamPhase;
+  /** Reconnect attempt, from 1, while `reconnecting`. */
+  attempt: number;
+  /** Set once `ended`: `stopped`, `refused` (server said no; `reason` holds its text), `gaveUp` (no network for 2 min), `failed` (encoder or microphone; `reason`). */
+  end?: 'stopped' | 'refused' | 'gaveUp' | 'failed';
+  /** Server or platform text, never the stream key. */
+  reason?: string;
+  /** Whether the stream was ever live (`gaveUp` before that is "unreachable"). */
+  wasLive: boolean;
+  /** Seconds since the stream first went live, 0 before. */
+  liveSeconds: number;
+  /** Bits per second the network took over the last 2 s. */
+  sentBitrateBps: number;
+  videoBitrateBps: number;
+  droppedVideoGroups: number;
+  droppedAudioPackets: number;
+  health: 'good' | 'congested' | 'offline';
+}
+
+export interface PocketStreamNativeModule {
+  /** A hardware H.264 encoder and TLS sockets are available. */
+  isAvailable(): boolean;
+  /** Starts a stream (replacing a running one). Rejects when the encoder or the picture cannot start. */
+  start(options: StreamStartOptions): Promise<void>;
+  /** Ends the stream politely (`FCUnpublish`, `deleteStream`) and closes the socket. */
+  stop(): void;
+  addListener(event: 'onStatus', cb: (e: StreamStatusEvent) => void): { remove(): void };
+}
+
+// ───────────────────────────── PocketKeyInput (Bluetooth remote shutter) ─────────────────────────────
+
+/**
+ * `onPress`: one debounced press of a Bluetooth shutter remote or the phone's volume / media keys
+ * while armed. `command`: `toggle` (volume keys, play/pause, headset hook), `start` (play, record),
+ * `stop` (pause, stop). iOS sees volume presses only, all as `toggle`.
+ */
+export interface KeyInputPressEvent {
+  command: 'toggle' | 'start' | 'stop';
+  /** `volume` or `media` (diagnostics only). */
+  source: string;
+}
+
+export interface PocketKeyInputNativeModule {
+  isAvailable(): boolean;
+  /**
+   * Takes over the volume and media keys until `disarm`. iOS: observes the system volume and pins it
+   * back to the operator's level after each press (hidden `MPVolumeView`); Android: consumes the keys
+   * in the activity's key dispatch and an active media session, so the system volume does not move.
+   */
+  arm(): void;
+  /** Gives the keys back (and on iOS the volume the operator had). Safe when not armed. */
+  disarm(): void;
+  addListener(event: 'onPress', cb: (e: KeyInputPressEvent) => void): { remove(): void };
+}

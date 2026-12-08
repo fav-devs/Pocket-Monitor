@@ -3,6 +3,7 @@ import { WorldLevelTargets } from '@/core/gimbal/worldLevel';
 import { initialCameraState, modelDisplayName } from '../defaults';
 import type {
   CameraController,
+  CameraLivestreamController,
   CameraMediaItem,
   CameraMediaService,
   CameraSession,
@@ -469,6 +470,27 @@ export class DemoCameraSession implements CameraSession {
       await this.delay(300);
       this.set((s) => ({ ...s, gimbal: { ...s.gimbal, pitch: clamp(WorldLevelTargets.tiltDeg(target), -90, 60), roll: 0 } }));
       this.notice(WorldLevelTargets.successNote(target), 'success');
+    },
+  };
+
+  /**
+   * Optional (additive): the camera's own livestream, simulated. Pocket 3 and Pocket 4 bodies have
+   * one (Nano has none); a start takes a few seconds like the Bluetooth sequence on a real body.
+   */
+  readonly livestream: CameraLivestreamController = {
+    capability: () => {
+      const model = this.state.identity?.model;
+      if (this.state.connection.phase !== 'live' || !model) return null;
+      if (model === 'osmo-pocket-3') return { frameRates: [25, 30], codecs: ['h264'], experimental: true };
+      if (model === 'osmo-pocket-4' || model === 'osmo-pocket-4-pro') return { frameRates: [25, 30], codecs: ['hevc', 'h264'], experimental: model === 'osmo-pocket-4' };
+      return null;
+    },
+    start: async () => {
+      if (!this.livestream.capability()) throw Object.assign(new Error('camera livestream: unsupported'), { failure: 'unsupported' as const });
+      await this.delay(2500);
+    },
+    stop: async () => {
+      await this.delay(400);
     },
   };
 

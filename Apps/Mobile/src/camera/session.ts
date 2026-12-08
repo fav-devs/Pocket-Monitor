@@ -220,6 +220,56 @@ export interface CameraSession {
    * Mirrors upstream `SessionRecoveryEpisode.pause()` / `resume()`.
    */
   holdRecovery?(held: boolean): void;
+
+  /**
+   * Optional (additive). The camera's own livestream: the body encodes 1080p and publishes it over
+   * RTMP itself, provisioned over Bluetooth (Pocket 3, Pocket 4, Pocket 4 Pro). Absent where the
+   * session cannot send camera Bluetooth commands (desktop, watcher).
+   */
+  readonly livestream?: CameraLivestreamController;
+}
+
+/** What the connected body can publish on its own (Core `CameraStreamPublishing`). */
+export interface CameraLivestreamCapability {
+  frameRates: number[];
+  /** Preferred first. */
+  codecs: Array<'h264' | 'hevc'>;
+  /** Not yet confirmed on hardware for this body. */
+  experimental: boolean;
+}
+
+export interface CameraLivestreamStart {
+  /** The full publish address, `<server>/<stream key>`. Secret: never logged. */
+  url: string;
+  frameRate: number;
+  bitrateKbps: number;
+  codec: 'h264' | 'hevc';
+}
+
+/**
+ * Why a camera livestream did not start. Rejections carry it as `failure` on the error.
+ * `needsSharedNetwork`: the camera is on its own Wi-Fi (no internet); `passwordMissing`: the
+ * shared network's password is not saved on this phone.
+ */
+export type CameraLivestreamFailure =
+  | 'noReply'
+  | 'prepareRefused'
+  | 'joinRefused'
+  | 'configureRefused'
+  | 'startRefused'
+  | 'addressTooLong'
+  | 'unsupported'
+  | 'needsSharedNetwork'
+  | 'passwordMissing'
+  | 'notConnected';
+
+export interface CameraLivestreamController {
+  /** The connected body's capability, or null (no livestream mode, or no camera). */
+  capability(): CameraLivestreamCapability | null;
+  /** Joins the camera to the session's shared network and starts publishing. */
+  start(request: CameraLivestreamStart): Promise<void>;
+  /** Ends the camera's livestream (best effort, bounded). */
+  stop(): Promise<void>;
 }
 
 /** Presented-frame stats from the picture view (subset of `VideoFrameStats`). */

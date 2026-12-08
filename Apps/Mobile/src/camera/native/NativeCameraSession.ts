@@ -23,6 +23,7 @@ import { awaitAccessPointRestore, mayBeInStationRole, runStationJoin, StationJoi
 import { captureCommand, Commands, FIRST_SUB_ID, gimbalModeFrames, subscriptionKeysFor } from '@/core/commands/commands';
 import { AudioDspBlob, CameraReplies, GimbalPrepRestore } from '@/core/commands/control';
 import { MulticamCommands, MulticamSupport } from '@/core/commands/livestream';
+import { CameraLivestreamError, cameraStreamCapability, endCameraLivestream, startCameraLivestream, type CameraLivestreamLink } from '@/core/streaming/cameraPublish';
 import { hex } from '@/core/bytes';
 import {
   ApertureStrategy,
@@ -86,6 +87,8 @@ import { handshakeDatagram, DatalinkSequencer } from '@/core/transport/datalink'
 import { initialCameraState } from '../defaults';
 import type {
   CameraController,
+  CameraLivestreamController,
+  CameraLivestreamFailure,
   CameraMediaItem,
   CameraMediaService,
   CameraSession,
@@ -549,6 +552,8 @@ export class NativeCameraSession implements CameraSession {
   }
 
   async disconnect(): Promise<void> {
+    // The camera's own livestream would outlive the link that can end it.
+    if (this.cameraLivestreamOn) await this.stopCameraLivestream();
     this.attempt += 1;
     this.heldRecovery = null;
     await this.teardown({ leaveWifi: true });
@@ -1139,6 +1144,72 @@ export class NativeCameraSession implements CameraSession {
       this.log(`station: access point restore failed (${errorText(e)})`);
       return 'failed';
     }
+  }
+
+  // ───────────────────────────── camera livestream ─────────────────────────────
+
+  /** The camera's own livestream is running (started over BLE and not yet ended). */
+  private cameraLivestreamOn = false;
+
+  /**
+   * Optional (additive): the camera publishes its own RTMP stream (`src/core/streaming/cameraPublish`),
+   * provisioned over this session's BLE link onto the shared network the session already uses.
+   */
+  readonly livestream: CameraLivestreamController = {
+    capability: () => {
+      const c = this.state.identity ? cameraStreamCapability(this.model) : null;
+      return c ? { frameRates: c.frameRates, codecs: c.codecs, experimental: c.experimental } : null;
+    },
+    start: (request) => this.startCameraLivestream(request),
+    stop: () => this.stopCameraLivestream(),
+  };
+
+  private livestreamLink(): CameraLivestreamLink {
+    const token = this.attempt;
+    return {
+      next: () => {
+        this.bleSeq = (this.bleSeq + 1) & 0xffff;
+        return this.bleSeq;
+      },
+      exchange: (frame, timeoutS) => this.bleRequest([[frame.cmdSet, frame.cmdId]], timeoutS * 1000, 'livestream', [frame]),
+      sleep: (seconds) => new Promise<void>((resolve) => this.after(seconds * 1000, resolve)),
+      log: (line) => this.log(line),
+      check: () => {
+        if (token !== this.attempt || !this.bleConnected) throw livestreamFailure('notConnected');
+      },
+    };
+  }
+
+  private async startCameraLivestream(request: Parameters<CameraLivestreamController['start']>[0]): Promise<void> {
+    const capability = cameraStreamCapability(this.model);
+    if (!capability) throw livestreamFailure('unsupported');
+    if (!this.bleConnected || !this.bleId || this.corePhase.kind !== 'live') throw livestreamFailure('notConnected');
+    const target = this.lastTarget;
+    const saved = target && 'path' in target ? target : target ? (this.deps.savedCameras().find((c) => c.id === target.id) ?? null) : null;
+    const path = saved?.path;
+    if (!target || !path || (path.kind !== 'station' && path.kind !== 'hotspot')) throw livestreamFailure('needsSharedNetwork');
+    const password = (this.lastOptions?.wifiPassword ?? (await this.deps.credentials.read(target.id, path.ssid).catch(() => undefined))) || undefined;
+    if (!password) throw livestreamFailure('passwordMissing');
+    const link = this.livestreamLink();
+    this.cameraLivestreamOn = true;
+    try {
+      await startCameraLivestream(capability, request, { ssid: path.ssid, password }, link);
+    } catch (e) {
+      // A failed start still ends whatever the camera began.
+      await endCameraLivestream(link).catch(() => false);
+      this.cameraLivestreamOn = false;
+      if (e instanceof CameraLivestreamError) throw livestreamFailure(e.failure);
+      throw e;
+    }
+  }
+
+  private async stopCameraLivestream(): Promise<void> {
+    if (!this.bleConnected || !this.bleId) {
+      this.cameraLivestreamOn = false;
+      return;
+    }
+    await endCameraLivestream(this.livestreamLink()).catch(() => false);
+    this.cameraLivestreamOn = false;
   }
 
   // ───────────────────────────── datalink ─────────────────────────────
@@ -2497,4 +2568,9 @@ export class NativeCameraSession implements CameraSession {
     this.mediaActionCounter = (this.mediaActionCounter + 1) >>> 0 || 1;
     return v;
   }
+}
+
+/** A camera livestream rejection the UI reads by `failure` (`CameraLivestreamFailure`). */
+function livestreamFailure(failure: CameraLivestreamFailure): Error & { failure: CameraLivestreamFailure } {
+  return Object.assign(new Error(`camera livestream: ${failure}`), { failure });
 }
