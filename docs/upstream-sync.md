@@ -45,8 +45,8 @@ the split media-store decoder and the false-colour cube (see `docs/desktop-parit
 
 | Repository | Commit | Date | Notes |
 | --- | --- | --- | --- |
-| erik-sutton95/OpenPocketCine | `abe7ea2499c05a368114468387afb62bbfdbb439` | 2026-09-21 | Swift core sync `7c140d7`. Everything after this up to the merged commit above is still to port. |
-| erik-sutton95/OpenCine | — | — | Not ported yet. Start from the OpenCine commit that upstream pinned at the OpenPocketCine commit above, or from its first pin if there was none. |
+| erik-sutton95/OpenPocketCine | `0b352e99d9bb318f2389aaaeff095b684c9b71ea` | 2026-11-30 | Port of 2026-12-08 (`docs/upstream-port-2026-12.md`). Camera behaviour after `4b26435` lives in OpenCine. |
+| erik-sutton95/OpenCine | `cb2c8653cdbe084fab6d3dd41fa4c36b7a3715d2` | 2026-11-30 | The pin at `0b352e9`, reviewed from the first pin `01284724`. A and B are ported or present, except three deferred items, and C is listed for a decision (`docs/upstream-port-2026-12.md`). |
 
 Each sync updates both tables and adds a line to the log below.
 
@@ -54,3 +54,4 @@ Each sync updates both tables and adds a line to the log below.
 
 - 2026-09-22: `7c140d7` synced the Swift core (`Sources/OpenPocketViewCore`, `Tests`) with upstream.
 - 2026-12-08: merged upstream history up to `0b352e9` with Pocket Monitor's tree kept (`git merge -s ours`). Behaviour after `abe7ea2` not yet ported.
+- 2026-12-08: ported behaviour from OpenPocketCine `abe7ea2..0b352e9` and OpenCine `01284724..cb2c865`: commits `b75df9f`, `bea6993`, `547370e`, `2a75ca5`, `e2e465d`, `67ed18b`, `fc106cd`, `2fc0396` and `616431b`. Triage, deferred items and the C list are in `docs/upstream-port-2026-12.md`. The Swift changes were not compiled here.

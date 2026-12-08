@@ -1,0 +1,123 @@
+# Upstream behaviour port, December 2026
+
+This is the triage and port record for the upstream camera changes that the history merge
+(`0b352e9`, see [`upstream-sync.md`](upstream-sync.md)) brought in without their behaviour. The
+port follows the rules in `upstream-sync.md`: fixes and compatibility (A) are ported, protocol
+capabilities behind existing UI (B) are ported, and new user-facing features (C) are listed for
+a decision instead of being built.
+
+Upstream code is Apache-2.0. Ported logic and test vectors cite the upstream commit in the
+commit message or next to the code.
+
+## Ranges examined
+
+| Repository | Range | Size |
+| --- | --- | --- |
+| erik-sutton95/OpenPocketCine | `abe7ea2..0b352e9` (2026-09-21 to 2026-11-30) | 731 commits, 504 non-merge. Camera code changed in-repo in `Sources/OpenPocketViewCore` until `4b26435` (2026-10-10, #494) moved it into OpenCine; 52 non-merge commits before that. |
+| erik-sutton95/OpenCine | `0128472..cb2c865` (2026-10-10 to 2026-11-30) | `01284724` is the first pin in `opencine-pins.txt` (added by `4b26435`); `cb2c8653` is the pin at `0b352e9`. 1,691 commits, of which 134 non-merge touch `OpenCineDJI`, `OpenCineCameraVocabulary`, `OpenCineMotion`, `OpenCineMedia`, `OpenCineRelay` or `OpenCineCore`. |
+
+Starting point per target:
+
+- **Mobile TypeScript core** (`Apps/Mobile/src/core`) was ported from current OpenCine on
+  2026-11-26 (see `Apps/Mobile/src/core/README.md`), so most protocol and rule changes were
+  already there. The gaps were in how `NativeCameraSession` and the app use those rules.
+- **Native modules** (`Apps/Mobile/modules/pocket-native`) already ACK forward-only and already
+  had the hot-path fixes that apply to them. No Kotlin or Swift module changes were needed.
+- **Desktop** uses `opc-camera` (Rust UDP session, ACK pump, station provisioning),
+  `pm-controller` and the Swift core through the C facade (`OpenPocketCineDesktopFacade`,
+  `opc-core-sys`). The watchdog ladder, ACK windows, station role decision and zoom rules come
+  from the Swift core. So the pre-extraction Swift fixes were synced from OpenPocketCine
+  `4b26435^` for those code paths only. OpenCine was not re-imported wholesale.
+
+## Ported
+
+### A: fixes and compatibility
+
+| What | Upstream | Lands in | Commit here |
+| --- | --- | --- | --- |
+| Restore the camera's access point (07/48 00, then poll 07/39) before a Camera Wi-Fi connect when a Wi-Fi or Hotspot setup may have left it in station role. The poll ends on `00 00`, or on the same unrecognized `00 xx` twice in a row, up to 15 reads. | OpenCine `f016f39e`, `c9c13b32` | `src/core/ble/stationJoin.ts`, `NativeCameraSession`, `SavedCamera.mayBeInStationRole` (optional), `PairScreen`, `savedCameras` | `b75df9f` |
+| Hold session recovery while the app is in the background, and run one held attempt on return without spending the budget. Pocket Monitor keeps its two-attempt budget and its iOS background grace. | OpenCine `726f8a7b`, `f7aa8369` | `CameraSession.holdRecovery` (optional), `NativeCameraSession`, `useBackgroundGrace` | `bea6993` |
+| A live camera read (0x02 `0xA0`, `0xA5`, `0x8E` GET) no longer stamps the post-SET watchdog grace, so tracking polls cannot delay a stall repair to about 6 s. | OpenCine `1ef7e001` (OpenPocketCine#639) | `opc-camera` `command.rs`, `session.rs` | `547370e` |
+| An unrecognized `00 xx` Wi-Fi role (Pocket 4 Pro answers `00 08`) tries the STA switch once and still needs the `00 01` readback. The access-point restore poll runs after a reset. | OpenCine `98c9038a`, `c9c13b32` | `opc-camera` `station.rs`, `pm-desktop` and `opc-monitor` `station.rs`, Swift `MulticamCommands.swift` (desktop facade) | `2a75ca5` |
+| Feed watchdog ladder: one encoder-pause enable, then the UDP rebuild after `enableAnswerWindow` (1.5 s). GOP hold follows the stalled stage. A rejoin may repair again after cooldown. | OpenPocketCine #415 `253636b`, #443 `79e9c2e`, #459 `2155b44` (Swift at `4b26435^`) | Swift `FeedWatchdog.swift` (desktop, through `DesktopWatchdogABI`) | `e2e465d` |
+| ACK windows: group 1 merges 0x03 replies and telemetry forward-only on the 16-bit ring. `scanFrames` checks CRCs on slices. Pocket Monitor's `Duml.decode` is kept. | OpenPocketCine #409 `4f95521`, #459 (Swift at `4b26435^`) | Swift `DumlTransport.swift`, `DumlFrame.swift` (desktop ACK pump) | `67ed18b` |
+| Auto exposure reads the applied shutter at `cam_expo_param` @20-22 and never falls back to the remembered manual value. | OpenPocketCine #408 `d97f3f5` | Swift `CameraControl.swift`, `CameraStatus.swift` (desktop). The mobile core already had it. | `fc106cd` |
+| Nano's well-formed 0/0 first storage block during playback keeps the last positive SD capacity. | OpenPocketCine #453 `194c16c`, OpenCine `fd517668` | Swift `CameraStatus.swift` (desktop). The mobile core already had it. | `fc106cd` |
+
+### B: protocol capabilities behind existing UI
+
+| What | Upstream | Lands in | Commit here |
+| --- | --- | --- | --- |
+| Pocket 4 Pro zoom ceiling 18x (November 2026 firmware): stops 1/3/6/12/18, lens18x 3906, lens @14 decoded to 4200. Not gated on firmware: older bodies clamp at 12x and the readout shows the lens they report. | OpenCine `c6b0f97e` (OpenPocketCine#645) | Swift `CamFov`, `CameraModel` (desktop zoom stops and SET through the facade); `Tests/Fixtures/camfov-vectors.tsv` from upstream. The mobile vector test's 18x override is dropped because the TS core already had 18x. | `2fc0396` |
+| The same ceiling in the desktop controller: the stand-in policy, the body readout clamp, the unknown-body clamp and the trigger and hand zoom ceilings. | follows `c6b0f97e` | `pm-controller` `zoom.rs`, `input.rs`; `opc-ui` lens range | `616431b` |
+
+## Already present or not applicable
+
+| What | Upstream | Status |
+| --- | --- | --- |
+| Station join: a final verify ends the join | OpenCine `215a21c1` | Present in the mobile core (`StationVerifyFinal`). The desktop has no on-network verify inside its join retry. |
+| Stop retrying a Wi-Fi join the operator declined or that cannot succeed | OpenCine `9d1b6677` | Present: mobile retries only on timeout or not-found. |
+| Restore the live picture after a long gallery visit (keyframe resend) | OpenCine `e2085d6c` | Present in `src/core/library/resume.ts`. |
+| One storage readout cycle and precision | OpenCine `fd517668`, `138e1d6b` | Present in the mobile core. Swift has the 0/0 part (`fc106cd`). |
+| Keep head tracking out of FPV, Direction Lock and past the reach | OpenCine `a546246b` | N/A: head tracking is not wired at runtime on mobile or desktop. |
+| Luna and motion: ride over replies the camera leaves out | OpenCine `4f9b74b6` | N/A: the motion runner here is fire-and-forget, and Luna is not supported. |
+| Swift Wi-Fi return retry on the caller's actor; main-actor hops; snapshot re-mapping only on session change | OpenCine `901c6d03`, `4503d2dd`, `4d5dfee5` | N/A: Apple shell and adapter details. Pocket Monitor native emits each DUML frame to JS. Coalescing those events is a separate performance item (see below). |
+| Keep every camera access point join; skip a needless re-apply | OpenCine `6a8d5698` | Apple `NEHotspotConfiguration` detail. Pocket Monitor's native join is its own; nothing to port to the core. |
+| Osmo Action 6 support; gate zoom and focus chrome by body | OpenPocketCine #422 `51aaad2`, #421 `e6a89e6` | Present: the Swift core has Action 6, `usesCapturedLiveEnable` and `liveViewEnableReceiver`. The mobile core has `isAction6` and `supportsZoom`. Non-Pocket bodies get the `[1]` zoom stop. |
+| Recording profile in the body's colour names | OpenCine `865f991d` | Adapter-layer fix for OpenCine's shared profile. Pocket Monitor labels colour from its own body tables. |
+| Exposure control audit, Luna and Nikon shutter angle, Nikon takeover, Luna stall repair, Luna I-Log clip | OpenCine `74873f76`, `af2bb038`, `c0c04889`, `b247fe4e`, `709f85fe`, `87472332`, `6ea4d28d` | Not ported: these are other cameras (Luna, Nikon), or Pocket parts the mobile core already has (the documented shutter ladder). |
+| Diagnostics, Sentry incident tagging, privacy redaction, LUT import and cache, relay secrets, delivery export, shared AppKit and Compose chrome, typed capability and vocabulary refactors | OpenCine `dd2a760c`, `5a204256`, `9ff764fb`, `b7f693af`, `69170cfb`, `b8a49179`, `e21bfdcb`, `4a4b6b1d` and their neighbours | Not ported: upstream's own app infrastructure, which Pocket Monitor implements differently. No camera wire behaviour. |
+| Multiview seams and repair (`1b5e10dc`, `de636dd1`, `459f2b1c`, `dbfbed4f`, `c90c8770`, `664ff62d`, `ecbc7405`, `a6043a80`) | OpenCine | Not ported: a restructuring of upstream's Multiview host. Pocket Monitor's Multiview is its own. The wire rules it rests on (station join, final verify) are present. |
+
+## Deferred, needs a decision
+
+| What | Upstream | Why not now | Size |
+| --- | --- | --- | --- |
+| Desktop: continuous native pitch for the Pocket 3 49-byte attitude | OpenCine `f1e46d00` | The desktop already accepts frames of 22 bytes or more. `pm-controller` `moves.rs` wraps native pitch to +/-180, so it needs the layout length across the facade ABI. | S-M |
+| Desktop: IRAP age in the watchdog snapshot | OpenPocketCine #443/#459 (`secondsSinceLastIrap`) | The Swift rule is in (`e2e465d`) but optional. `DesktopWatchdogABI` and `opc-camera` would need to pass the last IRAP time. Until then the desktop keeps the old behaviour for that rule. | S |
+| Native per-frame DUML event coalescing | OpenCine `4503d2dd` (spirit) | Performance, not correctness. It needs native module work on both platforms. | M |
+
+## C: new user-facing features (not built)
+
+| Feature | Upstream | Notes | Size |
+| --- | --- | --- | --- |
+| Live streaming over RTMPS from the phone | OpenCine / OpenPocketCine app work | New encode and publish pipeline on iOS and Android | L |
+| Camera's own livestream (1080p from the camera) | OpenCine `c2970bf8`, `39c6c232` | TS commands already exist (`src/core/commands/livestream.ts`). Needs setup UI and state. | M |
+| Exposure and white balance presets card | OpenCine `473c5c89`, OpenPocketCine `b804bcb` | New card, storage and recall | M |
+| Zoom panel: ruler, presets, timed ramp and smooth zoom | OpenCine `f944748e` and the monitor-ui zoom ruler commits | New control surface | M |
+| Looping motion programs with linear zoom | OpenPocketCine #387 `5b7834c` | Extends the motion editor | M |
+| Level gauges and double-tap world leveling | OpenPocketCine #419 `07384f8` | New overlay and gimbal action | M |
+| Camera-native vertical EV meter | OpenPocketCine #411 `000b31c` | New overlay | S |
+| Long-press focus lock | OpenPocketCine `efc1270` | New gesture | S |
+| Safe-area guides | OpenCine `4fba5405` | New overlay | S |
+| Zebra threshold above the ceiling (headroom) | OpenCine `aecb190c` | Extends the zebra control's range and UI | S |
+| Monitor lock also holds rotation | OpenPocketCine `0426a74` | Behaviour of an existing lock, but new UI state | S |
+| Bluetooth remote shutter and volume-key record | OpenPocketCine `38ae03a`, `d84b86b` | New input routes and settings | M |
+| Apple Watch fixes | OpenPocketCine `a3c1b1e` | Pocket Monitor has no Watch app | n/a unless a Watch app is planned |
+| VoiceOver and accessibility pass | OpenPocketCine / OpenCine accessibility commits | Cross-cutting UI work | M |
+| Multiview shared-screen refactors | OpenCine Multiview seams (above) | Upstream's host restructuring, not a feature as such | L |
+| Other cameras: gyro, Nikon, Insta360 Luna | OpenCine integrations | Out of Pocket Monitor's scope today | L each |
+
+## How far the port got
+
+- **OpenPocketCine:** complete to `0b352e9` for camera behaviour that Pocket Monitor carries.
+  All 52 pre-extraction commits (`abe7ea2..4b26435^`) were reviewed. Their in-repo Swift core
+  fixes on desktop code paths are ported (watchdog, transport, applied shutter, Nano storage).
+  The rest are UI, C items or Android/iOS shell work. After `4b26435`, upstream's camera
+  behaviour lives in OpenCine.
+- **OpenCine:** reviewed to `cb2c865` (2026-11-30). A and B items are ported or present, except
+  the three deferred items above.
+- **Not compiled here:** the Swift changes (`2a75ca5`, `e2e465d`, `67ed18b`, `fc106cd`,
+  `2fc0396`). There is no Swift toolchain in this environment, so they were reviewed by hand.
+  `opc-camera`, `pm-controller` and `opc-monitor` were built and tested without the Swift
+  library, using the `opc_core_linked` stand-ins.
+
+## Needs a physical camera
+
+- Pocket 4 / 4 Pro `00 08` role: Wi-Fi and Hotspot setups (desktop), and the access-point
+  restore before a Camera Wi-Fi connect (mobile and desktop).
+- Background recovery hold on Android: leave the app during a dropout, then come back.
+- Desktop watchdog ladder: one enable, then a rebuild after 1.5 s on an encoder pause.
+- Applied shutter readout in Auto, on the desktop.
+- 18x zoom on a Pocket 4 Pro with the November 2026 firmware, and the 12x clamp on older
+  firmware (mobile and desktop).
