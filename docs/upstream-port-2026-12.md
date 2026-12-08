@@ -61,7 +61,7 @@ Starting point per target:
 | One storage readout cycle and precision | OpenCine `fd517668`, `138e1d6b` | Present in the mobile core. Swift has the 0/0 part (`fc106cd`). |
 | Keep head tracking out of FPV, Direction Lock and past the reach | OpenCine `a546246b` | N/A: head tracking is not wired at runtime on mobile or desktop. |
 | Luna and motion: ride over replies the camera leaves out | OpenCine `4f9b74b6` | N/A: the motion runner here is fire-and-forget, and Luna is not supported. |
-| Swift Wi-Fi return retry on the caller's actor; main-actor hops; snapshot re-mapping only on session change | OpenCine `901c6d03`, `4503d2dd`, `4d5dfee5` | N/A: Apple shell and adapter details. Pocket Monitor native emits each DUML frame to JS. Coalescing those events is a separate performance item (see below). |
+| Swift Wi-Fi return retry on the caller's actor; main-actor hops; snapshot re-mapping only on session change | OpenCine `901c6d03`, `4503d2dd`, `4d5dfee5` | N/A: Apple shell and adapter details. Pocket Monitor native emits each DUML frame to JS. Native coalescing of those events is now built (see the deferred rows below). |
 | Keep every camera access point join; skip a needless re-apply | OpenCine `6a8d5698` | Apple `NEHotspotConfiguration` detail. Pocket Monitor's native join is its own; nothing to port to the core. |
 | Osmo Action 6 support; gate zoom and focus chrome by body | OpenPocketCine #422 `51aaad2`, #421 `e6a89e6` | Present: the Swift core has Action 6, `usesCapturedLiveEnable` and `liveViewEnableReceiver`. The mobile core has `isAction6` and `supportsZoom`. Non-Pocket bodies get the `[1]` zoom stop. |
 | Recording profile in the body's colour names | OpenCine `865f991d` | Adapter-layer fix for OpenCine's shared profile. Pocket Monitor labels colour from its own body tables. |
@@ -69,13 +69,15 @@ Starting point per target:
 | Diagnostics, Sentry incident tagging, privacy redaction, LUT import and cache, relay secrets, delivery export, shared AppKit and Compose chrome, typed capability and vocabulary refactors | OpenCine `dd2a760c`, `5a204256`, `9ff764fb`, `b7f693af`, `69170cfb`, `b8a49179`, `e21bfdcb`, `4a4b6b1d` and their neighbours | Not ported: upstream's own app infrastructure, which Pocket Monitor implements differently. No camera wire behaviour. |
 | Multiview seams and repair (`1b5e10dc`, `de636dd1`, `459f2b1c`, `dbfbed4f`, `c90c8770`, `664ff62d`, `ecbc7405`, `a6043a80`) | OpenCine | Not ported: a restructuring of upstream's Multiview host. Pocket Monitor's Multiview is its own. The wire rules it rests on (station join, final verify) are present. |
 
-## Deferred, needs a decision
+## Deferred, then built
 
-| What | Upstream | Why not now | Size |
+The owner asked for these three items to be built. Each row says what was there and what this wave added.
+
+| What | Upstream | Status | Size |
 | --- | --- | --- | --- |
-| Desktop: continuous native pitch for the Pocket 3 49-byte attitude | OpenCine `f1e46d00` | The desktop already accepts frames of 22 bytes or more. `pm-controller` `moves.rs` wraps native pitch to +/-180, so it needs the layout length across the facade ABI. | S-M |
-| Desktop: IRAP age in the watchdog snapshot | OpenPocketCine #443/#459 (`secondsSinceLastIrap`) | The Swift rule is in (`e2e465d`) but optional. `DesktopWatchdogABI` and `opc-camera` would need to pass the last IRAP time. Until then the desktop keeps the old behaviour for that rule. | S |
-| Native per-frame DUML event coalescing | OpenCine `4503d2dd` (spirit) | Performance, not correctness. It needs native module work on both platforms. | M |
+| Desktop: continuous native pitch for the Pocket 3 49-byte attitude | OpenCine `f1e46d00` | **Built** (`7c506bd`). `OpcCameraStatus.gimbal_attitude_length` carries the attitude frame length across the facade. `OPC_CAM_GIMBAL_TIMED_TARGET` takes a 4th int (1 = continuous), and the Swift core has `GimbalNativePitchWire`. `pm-controller` `NativePitchWire`: a 49-byte layout sends native pitch up to +/-(180 + 114), placed beside the pitch at Start; every other length keeps the +/-180 wrap with unchanged bytes. Moves and preset recall use it. Upstream's vectors are in `moves.rs` tests. A move whose target is out of reach of the live pitch stops with a message. The native lerp also takes the short way now; before, it added the display delta. Mobile already had the 49-byte wire but used the live pose as the reference. It now uses the pitch at Start (`6d02cea`). `opc-monitor` stays on the wrapped wire. | S-M |
+| Desktop: IRAP age in the watchdog snapshot | OpenPocketCine #443/#459 (`secondsSinceLastIrap`) | **Built** (`7c506bd`). `opc-camera` `IrapProbe` finds HEVC IRAP (NAL 16-23) or AVC IDR units in each access unit, and `health.rs` notes the time. `OpcWatchdogSnapshot.seconds_since_last_irap` (-1 = none) feeds `DesktopWatchdogABI`, so the `irapAnsweredLastEnable` rule now runs on the desktop. Phones: the rule was in the TS watchdog but never fed. The native stats now carry `lastIrapAgeMs` on iOS and Android, and `feedTracker` puts it into the snapshot (`b670332`). | S |
+| Native per-frame DUML event coalescing | OpenCine `4503d2dd` (spirit) | **Built** (in `4682570`, which also carries other docs rows). iOS `PocketDumlBatcher` and Android `DumlBatcher` gather DUML frames into one `onDumlBatch` event: at most 16 ms, 64 frames or 64 KiB per batch. The first frame on an idle link goes out at once, frame order is kept, and nothing is dropped. Batches flush before state events and on close. In JS, `withDumlBatches` (`src/dumlBatch.ts`) splits each batch back into per-frame `onDuml` calls, so listeners and single events stay as they were. Estimate from the `dumlBatch.test.ts` model: live 86 frames/s gives 60 events/s (30 % fewer), with 9.4 ms mean and 16 ms most added latency; 3x traffic gives 76 % fewer; a 300-frame media list burst gives 9 events. | M |
 
 ## C: new user-facing features (not built)
 
@@ -105,10 +107,10 @@ Starting point per target:
   fixes on desktop code paths are ported (watchdog, transport, applied shutter, Nano storage).
   The rest are UI, C items or Android/iOS shell work. After `4b26435`, upstream's camera
   behaviour lives in OpenCine.
-- **OpenCine:** reviewed to `cb2c865` (2026-11-30). A and B items are ported or present, except
-  the three deferred items above.
+- **OpenCine:** reviewed to `cb2c865` (2026-11-30). A and B items are ported or present. The three
+  deferred items above are now built as well.
 - **Not compiled here:** the Swift changes (`2a75ca5`, `e2e465d`, `67ed18b`, `fc106cd`,
-  `2fc0396`). There is no Swift toolchain in this environment, so they were reviewed by hand.
+  `2fc0396`, `7c506bd`, and the iOS native module in `b670332` and `4682570`). There is no Swift toolchain in this environment, so they were reviewed by hand.
   `opc-camera`, `pm-controller` and `opc-monitor` were built and tested without the Swift
   library, using the `opc_core_linked` stand-ins.
 
@@ -121,3 +123,9 @@ Starting point per target:
 - Applied shutter readout in Auto, on the desktop.
 - 18x zoom on a Pocket 4 Pro with the November 2026 firmware, and the 12x clamp on older
   firmware (mobile and desktop).
+- Pocket 3 (49-byte attitude): a desktop take and a preset recall that cross native pitch
+  +/-180. The phones do the same through a motion program.
+- Desktop and phone watchdog: on an encoder pause, an enable that brings an IRAP back should
+  stop the ladder before the UDP rebuild.
+- Phone DUML batches on iOS and Android: live status, tracking, the media list and SET replies
+  arrive in order and on time.
