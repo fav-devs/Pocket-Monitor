@@ -83,6 +83,46 @@ pub fn setter_accepts(reply: &[u8], missing_query: bool) -> bool {
     accepted == 1
 }
 
+/// A `0x07/0x39` role this build does not name: two bytes `00 xx` with `xx` past station.
+/// Pocket 4 / 4 Pro firmware answers `00 08` (upstream `MulticamStationPolicy.isUnrecognizedRole`).
+fn is_unrecognized_role(reply: &[u8]) -> bool {
+    reply.len() == 2 && reply[0] == 0 && reply[1] > 1
+}
+
+/// Reads a role readback after the switch to station: `Some(true)` station, `Some(false)` still
+/// switching, `None` a reply this build cannot read. While the radio switches the camera may
+/// repeat `00 00` or the role it started from (an unrecognized `00 xx` it was switched from,
+/// OpenCine 98c9038a); anything else ends the join.
+pub fn role_readback(reply: &[u8], starting: &[u8]) -> Option<bool> {
+    match reply {
+        [0, 1] => Some(true),
+        [0, 0] => Some(false),
+        _ if is_unrecognized_role(reply) && reply == starting => Some(false),
+        _ => None,
+    }
+}
+
+/// How many `0x07/0x39` reads follow `0x07/0x48 00` before the restore is left to stand.
+pub const ACCESS_POINT_RESTORE_POLLS: u32 = 15;
+/// The pause after each read that did not end the restore poll.
+pub const ACCESS_POINT_RESTORE_PAUSE: f64 = 1.0;
+/// How long one restore read may go unanswered.
+pub const ACCESS_POINT_RESTORE_READ_TIMEOUT: f64 = 4.0;
+
+/// After `0x07/0x48 00`, whether the role shows the camera's own access point up: `00 00`, or an
+/// unrecognized `00 xx` role read twice in a row (Pocket 4 / 4 Pro firmware reports `00 08` with
+/// its access point up and never `00 00`). Station `00 01`, no reply or any other shape is not.
+/// Upstream: `MulticamStationPolicy.accessPointRestored` (OpenCine c9c13b32).
+pub fn access_point_restored(previous: Option<&[u8]>, current: Option<&[u8]>) -> bool {
+    let Some(current) = current else {
+        return false;
+    };
+    if current == [0, 0] {
+        return true;
+    }
+    is_unrecognized_role(current) && previous == Some(current)
+}
+
 /// What a join reply said, on this attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JoinDecision {
@@ -205,6 +245,8 @@ pub struct Provisioning {
     not_before: Option<f64>,
     identity: Vec<u8>,
     missing_query: bool,
+    /// The role the camera answered before the switch; its readback may repeat it.
+    starting_role: Vec<u8>,
     verify_reads: u32,
     attempt: u32,
 }
@@ -222,9 +264,20 @@ impl Provisioning {
             not_before: None,
             identity: Vec::new(),
             missing_query: false,
+            starting_role: Vec::new(),
             verify_reads: 0,
             attempt: 0,
         }
+    }
+
+    /// Remembers the `0x07/0x39` reply to the role query, before it is decided.
+    pub fn note_role(&mut self, reply: &[u8]) {
+        self.starting_role = reply.to_vec();
+    }
+
+    /// Reads a role readback against the role the camera started from ([`role_readback`]).
+    pub fn readback(&self, reply: &[u8]) -> Option<bool> {
+        role_readback(reply, &self.starting_role)
     }
 
     pub fn state(&self) -> &StationState {
@@ -663,5 +716,54 @@ mod tests {
             );
         }
         assert!(matches!(p.state(), StationState::Failed(m) if m.contains("still starting")));
+    }
+
+    #[test]
+    fn a_readback_may_repeat_an_unrecognized_starting_role() {
+        // Pocket 4 Pro, 2026-11-21: 00 08 before the switch (OpenCine 98c9038a).
+        let mut p = Provisioning::new(policy(), false, false);
+        p.note_role(&[0, 8]);
+        assert_eq!(p.readback(&[0, 8]), Some(false));
+        assert_eq!(p.readback(&[0, 0]), Some(false));
+        assert_eq!(p.readback(&[0, 1]), Some(true));
+        assert_eq!(p.readback(&[0, 9]), None);
+        assert_eq!(p.readback(&[0xe0]), None);
+        // A camera that started as an access point gets no such allowance.
+        p.note_role(&[0, 0]);
+        assert_eq!(p.readback(&[0, 8]), None);
+    }
+
+    /// Reads a `0x07/0x39` sequence whose last role repeats: (reads, pauses).
+    fn restore(roles: &[Option<&[u8]>]) -> (u32, u32) {
+        let mut queue = roles.to_vec();
+        let (mut previous, mut pauses) = (None, 0);
+        for poll in 1..=ACCESS_POINT_RESTORE_POLLS {
+            let role = if queue.len() > 1 {
+                queue.remove(0)
+            } else {
+                queue[0]
+            };
+            if access_point_restored(previous, role) {
+                return (poll, pauses);
+            }
+            previous = role;
+            pauses += 1;
+        }
+        (ACCESS_POINT_RESTORE_POLLS, pauses)
+    }
+
+    #[test]
+    fn the_access_point_restore_ends_on_a_stable_non_station_role() {
+        // The role sequences of upstream `AccessPointRestoreTest`.
+        let (ap, station, newer, newer2) =
+            (&[0u8, 0][..], &[0u8, 1][..], &[0u8, 8][..], &[0u8, 9][..]);
+        assert_eq!(restore(&[Some(newer)]), (2, 1));
+        assert_eq!(restore(&[Some(station), Some(newer)]), (3, 2));
+        assert_eq!(restore(&[Some(newer), Some(newer2)]), (3, 2));
+        assert_eq!(restore(&[Some(ap)]), (1, 0));
+        assert_eq!(restore(&[Some(newer), Some(ap)]), (2, 1));
+        assert_eq!(restore(&[Some(station)]), (15, 15));
+        assert_eq!(restore(&[None]), (15, 15));
+        assert_eq!(restore(&[Some(&[0xe0][..])]), (15, 15));
     }
 }

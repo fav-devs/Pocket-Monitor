@@ -463,10 +463,14 @@ fn provision_connected<T: BleTransport>(
             StationStep::QueryRole => {
                 let frame = station_wifi_work_mode(seq).map_err(|e| e.to_string())?;
                 match link.exchange(&frame, 0x07, 0x39, timeout, progress)? {
-                    Some(reply) => StationInput::Role(role_decision(
-                        &reply.payload,
-                        machine.allow_missing_query(),
-                    )),
+                    Some(reply) => {
+                        log(&format!("role {:02x?}", reply.payload));
+                        machine.note_role(&reply.payload);
+                        StationInput::Role(role_decision(
+                            &reply.payload,
+                            machine.allow_missing_query(),
+                        ))
+                    }
                     None => StationInput::Timeout,
                 }
             }
@@ -483,11 +487,10 @@ fn provision_connected<T: BleTransport>(
             StationStep::VerifyRole => {
                 let frame = station_wifi_work_mode(seq).map_err(|e| e.to_string())?;
                 match link.exchange(&frame, 0x07, 0x39, timeout, progress)? {
-                    Some(reply) => StationInput::RoleReadback(match reply.payload.as_slice() {
-                        [0, 1] => Some(true),
-                        [0, 0] => Some(false),
-                        _ => None,
-                    }),
+                    Some(reply) => {
+                        log(&format!("role readback {:02x?}", reply.payload));
+                        StationInput::RoleReadback(machine.readback(&reply.payload))
+                    }
                     None => StationInput::Timeout,
                 }
             }

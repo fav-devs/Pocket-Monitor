@@ -11,8 +11,10 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::time::{Duration, Instant};
 
 use opc_camera::station::{
-    join_decision, role_decision, setter_accepts, station_join, station_mode, station_video_mode,
-    station_wifi_work_mode, JoinPolicy, Provisioning, StationInput, StationState, StationStep,
+    access_point_restored, join_decision, role_decision, setter_accepts, station_join,
+    station_mode, station_video_mode, station_wifi_work_mode, JoinPolicy, Provisioning,
+    StationInput, StationState, StationStep, ACCESS_POINT_RESTORE_PAUSE,
+    ACCESS_POINT_RESTORE_POLLS, ACCESS_POINT_RESTORE_READ_TIMEOUT,
 };
 use opc_camera::{
     lan, pair_approval_ack, pair_set_pin, BleTransport, Command, DumlFrame, NotificationAssembler,
@@ -438,10 +440,14 @@ fn provision_connected<T: BleTransport>(
             StationStep::QueryRole => {
                 let frame = station_wifi_work_mode(seq).map_err(|e| e.to_string())?;
                 match link.exchange(&frame, 0x07, 0x39, timeout, progress)? {
-                    Some(reply) => StationInput::Role(role_decision(
-                        &reply.payload,
-                        machine.allow_missing_query(),
-                    )),
+                    Some(reply) => {
+                        log(format_args!("role {:02x?}", reply.payload));
+                        machine.note_role(&reply.payload);
+                        StationInput::Role(role_decision(
+                            &reply.payload,
+                            machine.allow_missing_query(),
+                        ))
+                    }
                     None => StationInput::Timeout,
                 }
             }
@@ -458,11 +464,10 @@ fn provision_connected<T: BleTransport>(
             StationStep::VerifyRole => {
                 let frame = station_wifi_work_mode(seq).map_err(|e| e.to_string())?;
                 match link.exchange(&frame, 0x07, 0x39, timeout, progress)? {
-                    Some(reply) => StationInput::RoleReadback(match reply.payload.as_slice() {
-                        [0, 1] => Some(true),
-                        [0, 0] => Some(false),
-                        _ => None,
-                    }),
+                    Some(reply) => {
+                        log(format_args!("role readback {:02x?}", reply.payload));
+                        StationInput::RoleReadback(machine.readback(&reply.payload))
+                    }
                     None => StationInput::Timeout,
                 }
             }
@@ -494,6 +499,51 @@ fn provision_connected<T: BleTransport>(
     }
 }
 
+/// After `0x07/0x48 00`, reads the `0x07/0x39` role until the camera's own access point is up
+/// ([`access_point_restored`]) or 15 reads have passed, so the Camera Wi-Fi connect that follows
+/// finds it. Silence or a dropped link here is not a failure: the camera accepted the restore.
+/// Upstream: `DjiAppleConnectionRun.restoreAccessPoint` (OpenCine c9c13b32).
+fn await_access_point<T: BleTransport>(link: &mut Exchange<'_, T>, progress: &mut dyn Progress) {
+    progress.step("Waiting for the camera's own Wi-Fi…");
+    let started = Instant::now();
+    let mut previous: Option<Vec<u8>> = None;
+    for _ in 0..ACCESS_POINT_RESTORE_POLLS {
+        if progress.cancelled() {
+            return;
+        }
+        let seq = link.next_seq();
+        let role = match station_wifi_work_mode(seq) {
+            Ok(frame) => link
+                .exchange(
+                    &frame,
+                    0x07,
+                    0x39,
+                    Duration::from_secs_f64(ACCESS_POINT_RESTORE_READ_TIMEOUT),
+                    progress,
+                )
+                .ok()
+                .flatten()
+                .map(|reply| reply.payload),
+            Err(_) => None,
+        };
+        log(format_args!(
+            "camera role after restore {} at {:.1} s",
+            role.as_ref()
+                .map_or_else(|| "no reply".to_string(), |r| format!("{r:02x?}")),
+            started.elapsed().as_secs_f64()
+        ));
+        if access_point_restored(previous.as_deref(), role.as_deref()) {
+            return;
+        }
+        previous = role;
+        let pause = Instant::now();
+        while pause.elapsed().as_secs_f64() < ACCESS_POINT_RESTORE_PAUSE {
+            link.keepalive();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
 /// Puts the camera back on its own access point (D-4) and forgets the saved station.
 pub fn reset<T: BleTransport>(
     transport: &mut T,
@@ -510,7 +560,10 @@ pub fn reset<T: BleTransport>(
         let seq = link.next_seq();
         let frame = station_mode(false, seq).map_err(|e| e.to_string())?;
         match link.exchange(&frame, 0x07, 0x48, Duration::from_secs(12), progress)? {
-            Some(reply) if setter_accepts(&reply.payload, true) => Ok(()),
+            Some(reply) if setter_accepts(&reply.payload, true) => {
+                await_access_point(&mut link, progress);
+                Ok(())
+            }
             Some(_) => Err("The camera did not accept going back to its own Wi-Fi.".to_string()),
             None => Err("The camera did not answer. Bring it closer and try again.".to_string()),
         }

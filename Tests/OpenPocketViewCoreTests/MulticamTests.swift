@@ -14,7 +14,10 @@ struct MulticamTests {
         #expect(
             MulticamStationPolicy.decision(reply: [0, 1], allowMissingQuery: true)
                 == .alreadyStation)
-        for reply: [UInt8] in [[], [0], [0xff], [1, 0xff], [0xe0, 0]] {
+        let rejected: [[UInt8]] = [
+            [], [0], [0xff], [1, 0xff], [0xe0, 0], [1, 8], [0, 8, 0], [0, 0, 0],
+        ]
+        for reply in rejected {
             #expect(
                 MulticamStationPolicy.decision(reply: reply, allowMissingQuery: true) == .reject)
         }
@@ -24,6 +27,33 @@ struct MulticamTests {
         for reply: [UInt8] in [[], [0xe0], [0, 0, 0], [0, 1]] {
             #expect(!MulticamStationPolicy.acceptsSetter(reply, missingQuery: true))
         }
+    }
+
+    /// Pocket 4 Pro answered the role getter with `00 08` on 2026-11-21. An unrecognized
+    /// two-byte `00 xx` role tries the STA switch once, like AP, and still needs the readback.
+    @Test func unrecognizedTwoByteRoleTriesTheStationSwitch() {
+        for allowMissingQuery in [false, true] {
+            #expect(
+                MulticamStationPolicy.decision(reply: [0, 8], allowMissingQuery: allowMissingQuery)
+                    == .setAndVerify)
+            #expect(
+                MulticamStationPolicy.decision(reply: [0, 0], allowMissingQuery: allowMissingQuery)
+                    == .setAndVerify)
+            #expect(
+                MulticamStationPolicy.decision(reply: [0, 1], allowMissingQuery: allowMissingQuery)
+                    == .alreadyStation)
+        }
+    }
+
+    /// Upstream `AccessPointRestoreTest`: 00 00, or a non-station `00 xx` read twice in a row.
+    @Test func accessPointRestoreEndsOnAStableNonStationRole() {
+        #expect(MulticamStationPolicy.accessPointRestored(previous: nil, current: [0, 0]))
+        #expect(MulticamStationPolicy.accessPointRestored(previous: [0, 8], current: [0, 8]))
+        #expect(!MulticamStationPolicy.accessPointRestored(previous: nil, current: [0, 8]))
+        #expect(!MulticamStationPolicy.accessPointRestored(previous: [0, 8], current: [0, 9]))
+        #expect(!MulticamStationPolicy.accessPointRestored(previous: [0, 1], current: [0, 1]))
+        #expect(!MulticamStationPolicy.accessPointRestored(previous: [0, 8], current: nil))
+        #expect(!MulticamStationPolicy.accessPointRestored(previous: [0xe0], current: [0xe0]))
     }
 
     @Test func stationRoleIsIndependentOfShootingMode() {
