@@ -15,6 +15,11 @@ export interface MultiviewCamera {
   /** Demo cameras: the test scene. */
   demoScene?: DemoScene;
   experimental?: boolean;
+  /**
+   * Another phone's shared feed on this network (a watcher of its relay): `id` is the relay host
+   * id. Watched, not commanded: no Bluetooth turn, no network move, not in Record all.
+   */
+  feed?: { camera?: string };
 }
 
 /** The shared network the stage's cameras join. The password lives in secure storage. */
@@ -57,6 +62,8 @@ export interface TileSnapshot {
   recordNote?: string;
   /** Waiting for its turn on the Bluetooth radio. */
   queued: boolean;
+  /** Another phone's shared feed (`MultiviewCamera.feed`). */
+  feed: boolean;
 }
 
 export interface StageSnapshot {

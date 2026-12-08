@@ -24,6 +24,19 @@ export async function currentWifiName(): Promise<string | null> {
   return PocketWifi.currentSsid().catch(() => null);
 }
 
+/**
+ * Whether this phone is on the shared Wi-Fi `ssid` now: it has a Wi-Fi address, and its network
+ * name matches when the platform lets the app read it. Null when this build cannot tell.
+ */
+export async function phoneOnNetwork(ssid: string): Promise<boolean | null> {
+  if (!PocketWifi) return null;
+  const raw = await PocketWifi.currentSsid().catch(() => null);
+  const current = raw && raw !== '<unknown ssid>' ? raw : null;
+  if (current != null) return current.replace(/^"(.*)"$/, '$1') === ssid;
+  // The name is not readable (no location permission): an address on Wi-Fi is the evidence.
+  return !!(await PocketWifi.localAddress().catch(() => null));
+}
+
 export const readNetworkPassword = (ssid: string) => readWifiPassword(NETWORK_KEY, ssid);
 export const saveNetworkPassword = (ssid: string, password: string) => saveWifiPassword(NETWORK_KEY, ssid, password);
 

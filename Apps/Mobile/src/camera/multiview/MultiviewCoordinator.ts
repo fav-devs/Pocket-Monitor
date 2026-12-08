@@ -17,10 +17,27 @@
  *   fight over the radio's scan. Tiles already live keep streaming while another connects.
  * - Group record is strict: one press never leaves some cameras rolling and others not by
  *   surprise. A partial result is never compensated.
+ * - Admission before disturbance: a camera the policy does not qualify, or one past the budget,
+ *   is refused before any Bluetooth or network step (OpenCine `ResourceAdmission`).
+ * - Repairs run only in the foreground, 3 s after a return, and hold while this phone is off the
+ *   shared network; 45 s off it and the member waits for the operator (OpenCine
+ *   `monitorPreview`). A camera found at an address another member holds is a duplicate, final.
+ * - Shared feeds (another phone's relay) are watched, never commanded by the stage.
  */
 import {
+  AddressMemory,
   MultiviewCopy,
+  PathLossClock,
+  QUALIFIED,
   RECORD_CONFIRM_WINDOW_MS,
+  admissionReasons,
+  admissionText,
+  djiMultiviewPolicy,
+  hostHeldElsewhere,
+  repairAllowed,
+  type AdmissionBudget,
+  type MulticamQualification,
+  type MultiviewCameraPolicy,
   RecordCopy,
   RecoveryBudget,
   exclusionText,
@@ -65,6 +82,15 @@ export interface CoordinatorDeps {
   recordWindowMs?: number;
   /** Pause between AP-return attempts after a deferred pairing (upstream 3 s). */
   restoreRetryMs?: number;
+  /** Which cameras may join and show a picture (default: DJI's). */
+  policy?: MultiviewCameraPolicy<MultiviewCamera>;
+  /** The app's tested limits (default four cameras, four decoders). */
+  budget?: AdmissionBudget;
+  /**
+   * Whether this phone is on the shared Wi-Fi now (null: cannot tell). Asked once a tick while a
+   * member uses a station network; absent, the path counts as ready.
+   */
+  pathReady?(): Promise<boolean | null> | boolean | null;
 }
 
 interface TileRuntime {
@@ -81,6 +107,8 @@ interface TileRuntime {
   budget: RecoveryBudget;
   recordBusy: boolean;
   recordNote?: string;
+  /** A refusal no automatic step may undo (duplicate camera); Reconnect clears it. */
+  final: boolean;
 }
 
 const emptyRuntime = (): TileRuntime => ({
@@ -94,6 +122,7 @@ const emptyRuntime = (): TileRuntime => ({
   everLive: false,
   budget: new RecoveryBudget(2, 30_000),
   recordBusy: false,
+  final: false,
 });
 
 export interface RecordRun {
@@ -115,7 +144,8 @@ function sameTile(a: TileSnapshot, b: TileSnapshot): boolean {
     a.recording === b.recording &&
     a.recordBusy === b.recordBusy &&
     a.recordNote === b.recordNote &&
-    a.queued === b.queued
+    a.queued === b.queued &&
+    a.feed === b.feed
   );
 }
 
@@ -137,11 +167,21 @@ export class MultiviewCoordinator {
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly log: (line: string) => void;
+  private readonly policy: MultiviewCameraPolicy<MultiviewCamera>;
+  private readonly addresses = new AddressMemory();
+  private readonly pathClock = new PathLossClock();
+  private pathOk: boolean | null = null;
+  /** A path answer arrived since a member first used a station network. */
+  private pathAnswered = false;
+  private pathAsking = false;
+  private active = true;
+  private foregroundAt = -Infinity;
 
   constructor(private readonly deps: CoordinatorDeps) {
     this.now = deps.now ?? (() => Date.now());
     this.sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.log = deps.log ?? (() => {});
+    this.policy = deps.policy ?? djiMultiviewPolicy;
     this.snapshot = this.build(null);
   }
 
@@ -170,7 +210,16 @@ export class MultiviewCoordinator {
 
   private tileSnapshot(slot: number): TileSnapshot {
     const rt = this.tiles[slot];
-    const base = { slot, camera: rt.camera, session: rt.session, recovering: rt.recovering, recordBusy: rt.recordBusy, recordNote: rt.recordNote, queued: rt.queued };
+    const base = {
+      slot,
+      camera: rt.camera,
+      session: rt.session,
+      recovering: rt.recovering,
+      recordBusy: rt.recordBusy,
+      recordNote: rt.recordNote,
+      queued: rt.queued,
+      feed: !!rt.camera?.feed,
+    };
     if (!rt.camera || !rt.session) return { ...base, phase: 'empty', status: MultiviewCopy.addCamera, recording: false };
     const s = rt.session.getState();
     const c = s.connection;
@@ -283,6 +332,18 @@ export class MultiviewCoordinator {
       this.notice(MultiviewCopy.duplicate, 'warning');
       return false;
     }
+    const refused = this.admission(camera, target);
+    if (refused) {
+      this.notice(refused, 'warning');
+      return false;
+    }
+    // A removed camera's address comes back only for that camera.
+    if (camera.path && !camera.path.host) {
+      const kept = this.addresses.take(camera.id);
+      if (kept) camera = { ...camera, path: { ...camera.path, host: kept } };
+    } else {
+      this.addresses.forget(camera.id);
+    }
     if (this.tiles[target].camera) this.clearSlot(target, true);
     const rt = this.tiles[target];
     rt.camera = camera;
@@ -303,10 +364,25 @@ export class MultiviewCoordinator {
     return true;
   }
 
+  /** The stage's qualification of a camera: demo cameras and shared feeds need no camera policy. */
+  qualification(camera: MultiviewCamera): MulticamQualification {
+    if (camera.demoScene || camera.feed) return QUALIFIED;
+    return this.policy.qualification(camera, !!camera.experimental);
+  }
+
+  /** Why `camera` may not join at `slot` now ('' when it may). Nothing is sent to any camera. */
+  admission(camera: MultiviewCamera, slot: number | null = null): string {
+    const request = (c: MultiviewCamera) => ({ id: c.id, network: c.path?.ssid ?? null, decoders: c.feed || c.demoScene || this.policy.hasPreview(c) ? 1 : 0 });
+    const members = this.tiles.flatMap((t, i) => (t.camera && i !== slot ? [request(t.camera)] : []));
+    const reasons = admissionReasons(request(camera), this.qualification(camera), members, this.deps.budget ?? { entries: TILE_COUNT, decoders: TILE_COUNT });
+    return admissionText(reasons);
+  }
+
   /** Clears `slot`. Its camera keeps recording; no camera command is sent beyond closing the link. */
   remove(slot: number): boolean {
     const rt = this.tiles[slot];
     if (!rt?.camera || rt.recordBusy || this.groupBusy || this.closing) return false;
+    this.addresses.remember(rt.camera.id, rt.camera.path?.host);
     this.clearSlot(slot, true);
     this.membersChanged();
     this.publish();
@@ -320,13 +396,29 @@ export class MultiviewCoordinator {
     rt.budget.reset();
     rt.failure = undefined;
     rt.recordNote = undefined;
+    rt.final = false;
     await this.connectTile(slot, 'reconnect');
   }
 
-  /** A camera answered at a new address on the shared network: keep it for the next connect. */
+  /**
+   * A camera answered (and proved who it is) at `host` on the shared network: keep it for the next
+   * connect. When another member already holds that address the camera is on the stage already:
+   * the tile fails for good and its link closes (OpenCine `StationVerifyFinal`, duplicate).
+   */
   setCameraHost(cameraId: string, host: string): void {
     const rt = this.tiles.find((t) => t.camera?.id === cameraId);
-    if (!rt?.camera?.path || rt.camera.path.host === host) return;
+    if (!rt?.camera?.path) return;
+    const others = this.tiles.map((t) => ({ id: t.camera?.id ?? '', host: t.camera?.path?.host }));
+    if (hostHeldElsewhere(host, cameraId, others, this.policy.hostKey)) {
+      this.log(`multiview: ${rt.camera.name} answered at a host another tile holds`);
+      rt.final = true;
+      rt.failure = MultiviewCopy.duplicate;
+      rt.budget.exhaust();
+      rt.session?.disconnect().catch(() => {});
+      this.publish();
+      return;
+    }
+    if (rt.camera.path.host === host) return;
     rt.camera = { ...rt.camera, path: { ...rt.camera.path, host } };
     this.membersChanged();
     this.publish();
@@ -362,7 +454,7 @@ export class MultiviewCoordinator {
     const session = rt.session;
     const camera = rt.camera;
     if (!session || !camera) return Promise.resolve();
-    const turn = this.deps.takesTurn?.(camera) ?? true;
+    const turn = !camera.feed && (this.deps.takesTurn?.(camera) ?? true);
     rt.queued = turn;
     this.publish();
     const run = turn ? (job: () => Promise<void>) => this.inTurn(job) : (job: () => Promise<void>) => job();
@@ -390,17 +482,64 @@ export class MultiviewCoordinator {
 
   // ───────────────────────────── recovery ─────────────────────────────
 
-  /** The stage monitor: budgets observe health; a tile that dropped after being live repairs alone. */
+  /** The app left (false) or returned to (true) the foreground; repairs wait 3 s after a return. */
+  setApplicationActive(active: boolean): void {
+    if (this.active === active) return;
+    this.active = active;
+    if (active) this.foregroundAt = this.now();
+    this.log(`multiview: app ${active ? 'active' : 'inactive'}`);
+  }
+
+  /** Asks the platform whether this phone is on the shared Wi-Fi (one question in flight). */
+  private askPath(): void {
+    const ask = this.deps.pathReady;
+    if (!ask || this.pathAsking) return;
+    this.pathAsking = true;
+    Promise.resolve()
+      .then(() => ask())
+      .then(
+        (ok) => (this.pathOk = ok),
+        () => (this.pathOk = null),
+      )
+      .finally(() => {
+        this.pathAsking = false;
+        this.pathAnswered = true;
+      });
+  }
+
+  /**
+   * The stage monitor: budgets observe health; a tile that dropped after being live repairs alone,
+   * when repairs may run and this phone is on the shared network.
+   */
   tick(): void {
     if (this.closing) return;
     const now = this.now();
+    const onStation = this.tiles.some((t) => t.camera?.path?.kind === 'station');
+    if (onStation) this.askPath();
+    else {
+      this.pathOk = null;
+      this.pathAnswered = false;
+      this.pathClock.reset();
+    }
+    // Until the platform first answers, a station member's repair waits one tick.
+    const path = onStation && this.deps.pathReady && !this.pathAnswered ? 'holding' : this.pathClock.observe(onStation ? this.pathOk : null, now);
+    const allowed = repairAllowed({ active: this.active, sinceForegroundMs: now - this.foregroundAt, closing: this.closing, busy: this.groupBusy });
     this.tiles.forEach((rt, slot) => {
       const session = rt.session;
       if (!rt.camera || !session || rt.queued || rt.connecting || rt.recovering) return;
       const phase = session.getState().connection.phase;
       rt.budget.observe(phase === 'live', now);
       const dropped = phase === 'failed' || phase === 'disconnected' || phase === 'idle';
-      if (!dropped || !rt.everLive || rt.budget.exhausted) return;
+      if (!dropped || !rt.everLive || rt.budget.exhausted || rt.final || !allowed) return;
+      if (rt.camera.path?.kind === 'station' && path !== 'ready') {
+        // Off the shared network a repair cannot succeed: hold, then wait for the operator.
+        if (path === 'lost') {
+          rt.budget.exhaust();
+          rt.failure = MultiviewCopy.sharedNetworkLost;
+          this.publish();
+        }
+        return;
+      }
       if (!rt.budget.beginAttempt()) {
         rt.failure = MultiviewCopy.couldNotRestore;
         this.publish();
@@ -436,7 +575,8 @@ export class MultiviewCoordinator {
   candidates(): RecordCandidate[] {
     const out: RecordCandidate[] = [];
     this.tiles.forEach((rt, slot) => {
-      if (!rt.camera || !rt.session) return;
+      // Shared feeds are watched, not commanded: the stage never records through them.
+      if (!rt.camera || !rt.session || rt.camera.feed) return;
       const s = rt.session.getState();
       const live = s.connection.phase === 'live';
       out.push({
@@ -473,6 +613,7 @@ export class MultiviewCoordinator {
    */
   async record(slot: number | null = null): Promise<RecordRun | null> {
     if (this.closing || this.groupBusy) return null;
+    if (slot != null && this.tiles[slot]?.camera?.feed) return null;
     const plan = this.recordPlan(slot);
     if (!isExecutable(plan)) {
       const why = this.recordBlocker(slot);
@@ -552,7 +693,7 @@ export class MultiviewCoordinator {
    * retried after a deferred pairing), then every link closes. Recording continues on the
    * cameras. Returns the cameras that are still on the shared network.
    */
-  async close(): Promise<{ pending: MultiviewCamera[] }> {
+  async close(): Promise<{ pending: MultiviewCamera[]; message?: string }> {
     if (this.closing) return { pending: [] };
     this.closing = true;
     this.stop();
@@ -560,13 +701,17 @@ export class MultiviewCoordinator {
     const members = this.tiles.map((rt) => ({ rt, camera: rt.camera, session: rt.session })).filter((m) => m.camera && m.session);
     members.forEach((m) => (m.rt.generation += 1));
     const restore = this.deps.restoreAccessPoint;
+    let deferred = false;
     const returns = await Promise.all(
       members.map(async ({ camera, session }) => {
         if (!camera!.path || !restore) return true;
-        return restoreWithRetry(
-          () => restore(session!, camera!),
+        const last: { result: RestoreResult } = { result: 'failed' };
+        const ok = await restoreWithRetry(
+          async () => (last.result = await restore(session!, camera!)),
           () => this.sleep(this.deps.restoreRetryMs ?? 3000),
         );
+        if (!ok && last.result === 'deferred') deferred = true;
+        return ok;
       }),
     );
     const pending = members.filter((_, i) => !returns[i]).map((m) => m.camera!);
@@ -576,6 +721,8 @@ export class MultiviewCoordinator {
     this.closing = false;
     this.publish();
     this.log(`multiview: closed, ${pending.length} camera(s) still on the shared network`);
-    return { pending };
+    if (!pending.length) return { pending };
+    // A deferred return shows the camera's own copy (approve on the camera), others the shared one.
+    return { pending, message: deferred ? MultiviewCopy.pairingDeferred : MultiviewCopy.closeCleanupFailed };
   }
 }

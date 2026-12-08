@@ -1,7 +1,8 @@
 import { useMemo } from 'react';
 import { useCamera } from '@/camera';
 import type { TileLook } from '@/camera/multiview/types';
-import { ASSIST_TOOLS, derivePictureEffects, useAssists, type AssistOptions, type AssistTool } from '@/state/assists';
+import { transferForColorMode } from '@/core/media';
+import { ASSIST_TOOLS, derivePictureEffects, resolveLut, useAssists, type AssistOptions, type AssistTool } from '@/state/assists';
 import type { PictureEffects } from '@modules/pocket-native/src/types';
 
 const allOff = () => Object.fromEntries(ASSIST_TOOLS.map((t) => [t, false])) as Record<AssistTool, boolean>;
@@ -35,4 +36,12 @@ export function lookBadge(look: TileLook): string | null {
   if (look.falseColor) parts.push('False');
   if (look.mono) parts.push('Mono');
   return parts.length ? parts.join(' · ') : null;
+}
+
+/**
+ * What the tile's LUT does now, e.g. "Auto · D-Log M → Rec.709" (OpenCine `MultiviewAutoLUT`
+ * caption: Auto follows each camera's own reported colour).
+ */
+export function tileLutLabel(look: TileLook, options: AssistOptions, colorMode: string | null | undefined): string {
+  return resolveLut({ ...options.lut, selection: look.selection }, look.lut, transferForColorMode(colorMode)).label;
 }

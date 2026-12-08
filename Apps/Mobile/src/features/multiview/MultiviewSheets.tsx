@@ -1,4 +1,4 @@
-import { Camera01Icon, HotspotIcon, StopIcon, Wifi01Icon } from '@hugeicons/core-free-icons';
+import { Camera01Icon, EyeIcon, HotspotIcon, StopIcon, Wifi01Icon } from '@hugeicons/core-free-icons';
 import { useEffect, useState } from 'react';
 import { Pressable, Switch, Text, View } from 'react-native';
 import { CameraSessionScope, useCamera, type CameraSession } from '@/camera';
@@ -18,8 +18,11 @@ import { recordRed } from '@/constants/monitor';
 import { BUILT_IN_LOOKS } from '@/core/media';
 import { MultiviewCopy } from '@/core/multicam';
 import { formatChip } from '@/features/live/format';
-import type { LutSelection } from '@/state/assists';
+import { WatcherCameraSession } from '@/camera/watcher/WatcherCameraSession';
+import { useWatcherInfo } from '@/features/watcher/useWatcher';
+import { useAssists, type LutSelection } from '@/state/assists';
 import type { AddChoice, AddGroups } from './addChoices';
+import { tileLutLabel } from './tileLook';
 
 const utf8Length = (s: string) => new TextEncoder().encode(s).length;
 
@@ -86,6 +89,7 @@ export function AddCameraSheet({
   demo,
   demoChoices,
   groups,
+  feeds,
   network,
   networkLocked,
   currentSsid,
@@ -99,6 +103,8 @@ export function AddCameraSheet({
   demo: boolean;
   demoChoices: MultiviewCamera[];
   groups: AddGroups;
+  /** Other phones sharing a feed on this network (watched, not moved). */
+  feeds: AddChoice[];
   network: MultiviewNetwork | null;
   /** Cameras are on the stage: the network stays as it is. */
   networkLocked: boolean;
@@ -120,14 +126,16 @@ export function AddCameraSheet({
     choices.map((c, i) => (
       <SettingsRow
         key={c.camera.id}
-        icon={Camera01Icon}
+        icon={c.camera.feed ? EyeIcon : Camera01Icon}
         title={c.camera.name}
         subtitle={c.detail}
-        chevron
+        chevron={!c.blocked}
+        disabled={!!c.blocked}
         last={i === choices.length - 1}
-        onPress={() => onPick(c.camera)}
+        onPress={c.blocked ? undefined : () => onPick(c.camera)}
       />
     ));
+  const feedGroup = feeds.length ? <SettingsGroup label="Shared feeds">{rows(feeds)}</SettingsGroup> : null;
 
   return (
     <Sheet visible={visible} title={showForm ? 'Shared network' : 'Add camera'} onClose={onClose}>
@@ -143,16 +151,20 @@ export function AddCameraSheet({
             <Text style={styles.line}>{MultiviewCopy.full}</Text>
           )}
           {demoChoices.length > 1 ? <Button testID="multiview.add.allDemo" title={`Add ${demoChoices.length} demo cameras`} variant="secondary" size="lg" onPress={onAddAllDemo} /> : null}
+          {feedGroup}
         </View>
       ) : showForm ? (
-        <NetworkForm
-          initial={network}
-          currentSsid={currentSsid}
-          onSubmit={async (n, p) => {
-            await onNetwork(n, p);
-            setEditing(false);
-          }}
-        />
+        <View style={styles.stack}>
+          <NetworkForm
+            initial={network}
+            currentSsid={currentSsid}
+            onSubmit={async (n, p) => {
+              await onNetwork(n, p);
+              setEditing(false);
+            }}
+          />
+          {feedGroup}
+        </View>
       ) : (
         <View style={styles.stack}>
           <SettingsGroup>
@@ -167,6 +179,7 @@ export function AddCameraSheet({
           </SettingsGroup>
           {groups.onNetwork.length ? <SettingsGroup label={`On ${network!.ssid}`}>{rows(groups.onNetwork)}</SettingsGroup> : null}
           {groups.toMove.length ? <SettingsGroup label="Cameras">{rows(groups.toMove)}</SettingsGroup> : null}
+          {feedGroup}
           {!groups.onNetwork.length && !groups.toMove.length ? (
             <View style={styles.scanRow}>
               {scanning ? <Spinner color={colors.mutedForeground} opacity={0.3} /> : null}
@@ -223,6 +236,41 @@ function CameraValues({ tile }: { tile: TileSnapshot }) {
   );
 }
 
+/** The tile's LUT in effect, against this camera's own colour (inside its session scope). */
+function LutValue({ look }: { look: TileLook }) {
+  const styles = useThemedStyles(createStyles);
+  const options = useAssists((s) => s.options);
+  const colorMode = useCamera((s) => s.format.colorMode);
+  return <Text style={styles.line}>{tileLutLabel(look, options, colorMode)}</Text>;
+}
+
+/** A shared feed's record and control: through the host phone, once it granted control. */
+function FeedActions({ tile, session, onRecord }: { tile: TileSnapshot; session: CameraSession; onRecord: () => void }) {
+  const watcher = session instanceof WatcherCameraSession ? session : null;
+  const info = useWatcherInfo(watcher);
+  if (!watcher || tile.phase !== 'live') return null;
+  if (info.control === 'held') {
+    return (
+      <>
+        <Button testID="multiview.camera.record" title={tile.recording ? 'Stop recording' : 'Record'} variant="secondary" size="lg" onPress={onRecord} />
+        <Button title="Release control" variant="secondary" size="lg" onPress={() => watcher.releaseControl()} />
+      </>
+    );
+  }
+  if (info.control === 'available' || info.control === 'requested')
+    return (
+      <Button
+        testID="multiview.camera.requestControl"
+        title={info.control === 'requested' ? 'Requested…' : 'Request control'}
+        variant="secondary"
+        size="lg"
+        disabled={info.control === 'requested'}
+        onPress={() => watcher.requestControl()}
+      />
+    );
+  return null;
+}
+
 /** One camera's sheet: its values, its tile look, and its own record / reconnect / remove. */
 export function CameraSettingsSheet({
   tile,
@@ -259,6 +307,7 @@ export function CameraSettingsSheet({
           <View style={styles.stack}>
             <CameraValues tile={shown.tile} />
             <FieldSection title="LUT" toggle={{ value: look.lut, onChange: (v) => onLook({ lut: v }) }}>
+              {look.lut ? <LutValue look={look} /> : null}
               {look.lut ? (
                 <ChipRow>
                   {LOOK_CHOICES.map((sel) => (
@@ -274,7 +323,8 @@ export function CameraSettingsSheet({
               <ToggleLine title="Mono" value={look.mono} onChange={(v) => onLook({ mono: v })} />
             </FieldSection>
             <View style={styles.actions}>
-              {shown.tile.phase === 'live' ? (
+              {shown.tile.feed ? <FeedActions tile={shown.tile} session={shown.session} onRecord={onRecord} /> : null}
+              {shown.tile.phase === 'live' && !shown.tile.feed ? (
                 <Button
                   testID="multiview.camera.record"
                   title={shown.tile.recording ? 'Stop recording' : 'Record'}
@@ -284,9 +334,9 @@ export function CameraSettingsSheet({
                   onPress={onRecord}
                 />
               ) : null}
-              {shown.tile.phase === 'live' ? <Button title="Camera controls" variant="secondary" size="lg" onPress={onControls} /> : null}
+              {shown.tile.phase === 'live' ? <Button title={shown.tile.feed ? 'Show large' : 'Camera controls'} variant="secondary" size="lg" onPress={onControls} /> : null}
               {shown.tile.phase !== 'live' ? <Button title="Reconnect" variant="secondary" size="lg" onPress={onReconnect} /> : null}
-              <Button testID="multiview.camera.remove" title="Remove camera" variant="ghost" destructive disabled={!canRemove} onPress={onRemove} />
+              <Button testID="multiview.camera.remove" title={shown.tile.feed ? 'Remove feed' : 'Remove camera'} variant="ghost" destructive disabled={!canRemove} onPress={onRemove} />
             </View>
           </View>
         </CameraSessionScope>
@@ -297,28 +347,49 @@ export function CameraSettingsSheet({
 
 // ───────────────────────────── exit and group stop ─────────────────────────────
 
+/**
+ * Close: the question, the progress while cameras return to their own Wi-Fi, and, when some did
+ * not, what is left with Try again and Close anyway (the cameras stay owed a return).
+ */
 export function ExitSheet({
   visible,
   restore,
   closing,
+  error,
   onCancel,
   onConfirm,
+  onRetry,
+  onLeave,
 }: {
   visible: boolean;
   restore: boolean;
   closing: boolean;
+  /** Cameras that did not return, in the operator's words; null before or after a clean close. */
+  error: string | null;
   onCancel: () => void;
   onConfirm: () => void;
+  onRetry: () => void;
+  onLeave: () => void;
 }) {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
   return (
-    <Sheet visible={visible} title="Close Multiview?" onClose={closing ? () => {} : onCancel} expandable={false}>
+    <Sheet visible={visible} title={error && !closing ? 'Cameras not returned' : 'Close Multiview?'} onClose={closing ? () => {} : error ? onLeave : onCancel} expandable={false}>
       {closing ? (
         <View style={styles.scanRow}>
           <Spinner color={colors.mutedForeground} opacity={0.3} />
           <Text style={styles.line}>{MultiviewCopy.closingProgress(restore)}</Text>
         </View>
+      ) : error ? (
+        <>
+          <Text testID="multiview.exit.error" style={styles.line}>
+            {error}
+          </Text>
+          <View style={styles.row}>
+            <Button testID="multiview.exit.anyway" title={MultiviewCopy.closeAnyway} variant="secondary" size="lg" onPress={onLeave} style={styles.flex} />
+            <Button testID="multiview.exit.retry" title="Try again" size="lg" onPress={onRetry} style={styles.flex} />
+          </View>
+        </>
       ) : (
         <>
           <Text style={styles.line}>{MultiviewCopy.closeQuestion(restore)}</Text>

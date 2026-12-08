@@ -202,6 +202,146 @@ describe('MultiviewCoordinator', () => {
     });
   });
 
+  describe('admission, addresses and duplicates (OpenCine MultiviewCoordinator)', () => {
+    it('refuses a camera the policy does not qualify before any session or radio step', async () => {
+      const { c, sessions, notices } = stage();
+      expect(await c.add({ ...cam(1, true), model: 'osmo-action-6' })).toBe(false);
+      expect(await c.add({ ...cam(2, true), model: 'unknown' })).toBe(false);
+      expect(sessions).toHaveLength(0);
+      expect(notices).toEqual(['Multiview preview is not available for this camera model yet.', 'Multiview preview is not available for this camera model yet.']);
+      // The experimental opt-in qualifies a listed body; demo cameras and feeds need no policy.
+      expect(c.admission({ ...cam(3, true), model: 'osmo-action-6', experimental: true })).toBe('');
+      expect(c.admission({ ...cam(4), model: 'unknown', demoScene: 'bars' })).toBe('');
+    });
+
+    it('offers a removed camera its address back, only for that camera', async () => {
+      const { c } = stage();
+      void c.add(cam(1, true));
+      await vi.advanceTimersByTimeAsync(600);
+      c.setCameraHost('cam-1', '10.0.0.4');
+      expect(c.remove(0)).toBe(true);
+      void c.add(cam(2, true));
+      await vi.advanceTimersByTimeAsync(600);
+      expect(c.getSnapshot().tiles[0].camera?.path).toEqual({ kind: 'station', ssid: 'Studio' });
+      void c.add(cam(1, true));
+      await vi.advanceTimersByTimeAsync(600);
+      expect(c.getSnapshot().tiles[1].camera?.path).toEqual({ kind: 'station', ssid: 'Studio', host: '10.0.0.4' });
+    });
+
+    it('a camera that answers at another tile’s address is a duplicate, final until Reconnect', async () => {
+      const { c, sessions } = stage();
+      c.start();
+      void c.add(cam(1, true));
+      void c.add(cam(2, true));
+      await vi.advanceTimersByTimeAsync(1300);
+      c.setCameraHost('cam-1', '10.0.0.4');
+      c.setCameraHost('cam-2', '10.0.0.4');
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(sessions[1].disconnects).toBe(1);
+      expect(sessions[1].connects).toBe(1);
+      expect(c.getSnapshot().tiles[1]).toMatchObject({ phase: 'failed', failure: 'This camera is already in Multiview.' });
+      expect(c.getSnapshot().tiles[1].camera?.path?.host).toBeUndefined();
+      expect(c.getSnapshot().tiles[0].phase).toBe('live');
+      c.stop();
+    });
+  });
+
+  describe('when repairs may run (OpenCine monitorPreview)', () => {
+    it('waits while the app is in the background and for 3 s after it returns', async () => {
+      const { c, sessions } = await liveStage(2);
+      c.start();
+      c.setApplicationActive(false);
+      sessions[1].phase('failed');
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(sessions[1].connects).toBe(1);
+      c.setApplicationActive(true);
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(sessions[1].connects).toBe(1);
+      await vi.advanceTimersByTimeAsync(1600);
+      expect(sessions[1].connects).toBe(2);
+      c.stop();
+    });
+
+    it('holds repairs while this phone is off the shared network, then waits for the operator after 45 s', async () => {
+      let onNetwork: boolean | null = true;
+      const sessions: FakeSession[] = [];
+      const c = new MultiviewCoordinator({
+        createSession: () => {
+          const f = new FakeSession();
+          sessions.push(f);
+          return f;
+        },
+        pathReady: () => onNetwork,
+      });
+      void c.add(cam(1, true));
+      void c.add({ ...cam(2), demoScene: 'bars' });
+      await vi.advanceTimersByTimeAsync(1300);
+      c.start();
+      onNetwork = false;
+      sessions[0].phase('failed');
+      sessions[1].phase('failed');
+      await vi.advanceTimersByTimeAsync(3000);
+      // The demo tile (no shared network) repairs; the station tile holds its budget.
+      expect(sessions[1].connects).toBe(2);
+      expect(sessions[0].connects).toBe(1);
+      expect(c.getSnapshot().tiles[0].failure).not.toBe('Shared network unavailable. Rejoin it, then reconnect this camera.');
+      await vi.advanceTimersByTimeAsync(45_000);
+      expect(sessions[0].connects).toBe(1);
+      expect(c.getSnapshot().tiles[0]).toMatchObject({ phase: 'failed', failure: 'Shared network unavailable. Rejoin it, then reconnect this camera.' });
+      // Back on the network: still the operator's call.
+      onNetwork = true;
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(sessions[0].connects).toBe(1);
+      void c.reconnect(0);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(c.getSnapshot().tiles[0]).toMatchObject({ phase: 'live', failure: undefined });
+      c.stop();
+    });
+
+    it('a network that returns within 45 s lets the held repair run', async () => {
+      let onNetwork: boolean | null = false;
+      const sessions: FakeSession[] = [];
+      const c = new MultiviewCoordinator({
+        createSession: () => {
+          const f = new FakeSession();
+          sessions.push(f);
+          return f;
+        },
+        pathReady: async () => onNetwork,
+      });
+      void c.add(cam(1, true));
+      await vi.advanceTimersByTimeAsync(600);
+      c.start();
+      sessions[0].phase('failed');
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(sessions[0].connects).toBe(1);
+      onNetwork = true;
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(sessions[0].connects).toBe(2);
+      c.stop();
+    });
+  });
+
+  describe('shared feeds', () => {
+    it('connect without a Bluetooth turn and stay out of Record all', async () => {
+      const { c, sessions } = stage();
+      void c.add(cam(1));
+      void c.add({ id: 'relay/Studio iPhone', name: 'Studio iPhone', model: 'unknown', feed: { camera: 'Pocket 3' } });
+      await vi.advanceTimersByTimeAsync(10);
+      // The camera holds the turn; the feed connects at once.
+      expect(sessions.map((s) => s.connects)).toEqual([1, 1]);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(c.getSnapshot().tiles[1]).toMatchObject({ feed: true, phase: 'live' });
+      expect(c.candidates().map((x) => x.slot)).toEqual([0]);
+      const run = c.record();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect((await run)?.plan.targets).toEqual([0]);
+      expect(sessions.map((s) => s.starts)).toEqual([1, 0]);
+      expect(await c.record(1)).toBeNull();
+      expect(c.restoresNetworks).toBe(false);
+    });
+  });
+
   describe('group record', () => {
     it('starts every camera and confirms each from its own report', async () => {
       const { c, sessions, notices } = await liveStage(3);
@@ -285,12 +425,27 @@ describe('MultiviewCoordinator', () => {
       await vi.advanceTimersByTimeAsync(10);
       expect(s.c.getSnapshot().closing).toBe(true);
       await vi.advanceTimersByTimeAsync(500);
-      const { pending } = await closing;
+      const { pending, message } = await closing;
       expect(pending.map((p) => p.id)).toEqual(['cam-2']);
+      expect(message).toBe('Some cameras could not return to their own Wi-Fi. Keep them powered on and close Multiview again to retry.');
       expect([...attempts.values()]).toEqual([2, 1]);
       expect(s.sessions.map((f) => f.disconnects)).toEqual([1, 1, 1]);
       expect(s.c.getSnapshot().members).toBe(0);
     });
+  });
+});
+
+describe('MultiviewCoordinator exit copy', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('a return the camera kept deferring shows the camera’s own copy', async () => {
+    const s = stage({ restore: async () => 'deferred' });
+    void s.c.add(cam(1, true));
+    await vi.advanceTimersByTimeAsync(600);
+    const closing = s.c.close();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await closing).toMatchObject({ pending: [{ id: 'cam-1' }], message: 'Camera is not ready to pair again. Please try again.' });
   });
 });
 

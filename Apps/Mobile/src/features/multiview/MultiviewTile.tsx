@@ -1,8 +1,9 @@
-import { Add01Icon, RefreshIcon } from '@hugeicons/core-free-icons';
+import { Add01Icon, EyeIcon, MoreHorizontalIcon, RefreshIcon } from '@hugeicons/core-free-icons';
 import { memo } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { CameraSessionScope, useCamera, useCameraSession } from '@/camera';
 import type { TileLook, TileSnapshot } from '@/camera/multiview/types';
+import { WatcherCameraSession } from '@/camera/watcher/WatcherCameraSession';
 import { Icon } from '@/components/icon';
 import { Spinner } from '@/components/spinner';
 import { Squircle } from '@/components/squircle';
@@ -11,7 +12,7 @@ import { recordRed } from '@/constants/monitor';
 import { onVideo, rectStyle, textShadow } from '@/features/live/chrome/primitives';
 import { elapsedLabel, formatChip } from '@/features/live/format';
 import type { Rect } from '@/features/live/layout/fieldMonitorLayout';
-import { LinkGauge } from '@/features/live/status/LiveTelemetry';
+import { CameraBatteryGauge, LinkGauge } from '@/features/live/status/LiveTelemetry';
 import LivePicture from '@/features/picture/LivePicture';
 import { lookBadge, useTileEffects } from './tileLook';
 
@@ -36,6 +37,8 @@ interface TileProps {
   large: boolean;
   onPress: () => void;
   onLongPress: () => void;
+  /** The tile's camera options (look, record, reconnect, remove). */
+  onOptions: () => void;
   onReconnect: () => void;
 }
 
@@ -73,7 +76,7 @@ export const MultiviewTile = memo(function MultiviewTile(props: TileProps) {
   );
 });
 
-function TileBody({ tile, rect, look, fill, selected, large, onPress, onLongPress, onReconnect }: TileProps) {
+function TileBody({ tile, rect, look, fill, selected, large, onPress, onLongPress, onOptions, onReconnect }: TileProps) {
   const styles = useThemedStyles(createStyles);
   const session = useCameraSession();
   // `session.video` changes with the link phase; re-render on it.
@@ -104,7 +107,13 @@ function TileBody({ tile, rect, look, fill, selected, large, onPress, onLongPres
         style={styles.fill}
       >
         <View pointerEvents="none" style={styles.fill}>
-          <LivePicture source={session.video} resizeMode={fill ? 'fill' : 'fit'} effects={effects} publishSamples={selected} />
+          <LivePicture
+            source={session.video}
+            resizeMode={fill ? 'fill' : 'fit'}
+            effects={effects}
+            publishSamples={selected}
+            demoScene={session instanceof WatcherCameraSession && session.simulated ? 'studio' : undefined}
+          />
         </View>
       </Pressable>
 
@@ -112,6 +121,7 @@ function TileBody({ tile, rect, look, fill, selected, large, onPress, onLongPres
       <View pointerEvents="none" style={[styles.topRow, small && styles.topRowSmall, compact && styles.topRowCompact]}>
         <View style={[styles.namePill, compact && styles.namePillCompact]}>
           {recording ? <View style={[styles.recDot, { backgroundColor: recordRed }]} /> : null}
+          {tile.feed && !recording ? <Icon icon={EyeIcon} size={compact ? 11 : 13} color={onVideo.ink} /> : null}
           <Text numberOfLines={1} style={[styles.name, compact && styles.nameCompact]}>
             {tile.camera!.name}
           </Text>
@@ -119,7 +129,7 @@ function TileBody({ tile, rect, look, fill, selected, large, onPress, onLongPres
         </View>
       </View>
 
-      {/* Link health, top trailing (large tiles also show the format). */}
+      {/* Battery and link, top trailing (large tiles also show the format). */}
       {live && !compact ? (
         <View pointerEvents="box-none" style={styles.topTrailing}>
           {large ? (
@@ -127,9 +137,11 @@ function TileBody({ tile, rect, look, fill, selected, large, onPress, onLongPres
               <Text style={styles.smallPillText}>{format}</Text>
             </View>
           ) : null}
+          <CameraBatteryGauge />
           <LinkGauge />
         </View>
       ) : null}
+
 
       {/* Look and record note, bottom leading. */}
       {(badge && !compact && live) || note ? (
@@ -179,6 +191,18 @@ function TileBody({ tile, rect, look, fill, selected, large, onPress, onLongPres
         </View>
       ) : null}
 
+      {/* The camera's options, on every occupied tile (long press opens them too). */}
+      <Pressable
+        testID={`multiview.tile.${tile.slot}.options`}
+        accessibilityRole="button"
+        accessibilityLabel={`${tile.camera!.name} options`}
+        onPress={onOptions}
+        hitSlop={compact ? 12 : 8}
+        style={({ pressed }) => [styles.options, compact && styles.optionsCompact, pressed && styles.pressed]}
+      >
+        <Icon icon={MoreHorizontalIcon} size={compact ? 14 : 18} color={onVideo.ink} strokeWidth={2} />
+      </Pressable>
+
       {/* Tally border while recording; a white edge on the selected grid tile. */}
       {recording ? (
         <View pointerEvents="none" style={[styles.border, { borderColor: recordRed, borderWidth: large ? 3 : 2.5 }]} />
@@ -203,7 +227,7 @@ function createStyles(colors: ThemeColors) {
     },
     emptyCaption: { fontFamily: fonts.medium, fontSize: 12, color: onVideo.inkMuted },
     topRow: { position: 'absolute' as const, left: 8, top: 8, right: 96, flexDirection: 'row' as const },
-    topRowSmall: { right: 52 },
+    topRowSmall: { right: 128 },
     topRowCompact: { left: 5, top: 5, right: 5 },
     namePill: {
       flexDirection: 'row' as const,
@@ -221,7 +245,19 @@ function createStyles(colors: ThemeColors) {
     nameCompact: { fontSize: 10 },
     elapsed: { fontFamily: fonts.semibold, fontSize: 12, color: onVideo.ink, fontVariant: ['tabular-nums' as const] },
     topTrailing: { position: 'absolute' as const, right: 8, top: 8, flexDirection: 'row' as const, gap: 6, alignItems: 'center' as const },
-    bottomRow: { position: 'absolute' as const, left: 8, bottom: 8, right: 8, flexDirection: 'row' as const, gap: 6 },
+    bottomRow: { position: 'absolute' as const, left: 8, bottom: 8, right: 48, flexDirection: 'row' as const, gap: 6 },
+    options: {
+      position: 'absolute' as const,
+      right: 8,
+      bottom: 8,
+      width: 32,
+      height: 32,
+      borderRadius: 16,
+      alignItems: 'center' as const,
+      justifyContent: 'center' as const,
+      backgroundColor: onVideo.pill,
+    },
+    optionsCompact: { right: 5, bottom: 5, width: 24, height: 24, borderRadius: 12 },
     smallPill: { height: 24, justifyContent: 'center' as const, paddingHorizontal: 9, borderRadius: 999, backgroundColor: onVideo.pill, flexShrink: 1 },
     smallPillText: { fontFamily: fonts.medium, fontSize: 11, color: onVideo.ink },
     status: {

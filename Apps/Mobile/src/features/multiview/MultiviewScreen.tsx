@@ -15,15 +15,16 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { BackHandler, Platform, Pressable, Text, View, useWindowDimensions } from 'react-native';
+import { AppState, BackHandler, Platform, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CameraSessionScope, useCameraSession, type CameraNotice, type DiscoveredCamera } from '@/camera';
-import { nativeCameraEnabled } from '@/camera/bootstrap';
+import { desktopCameraEnabled, nativeCameraEnabled } from '@/camera/bootstrap';
 import { DEMO_MULTIVIEW_CAMERAS, createDemoTileSession } from '@/camera/multiview/demo';
 import { MultiviewCoordinator } from '@/camera/multiview/MultiviewCoordinator';
 import {
   createNativeTileSession,
   currentWifiName,
+  phoneOnNetwork,
   readNetworkPassword,
   restoreNativeAccessPoint,
   returnCameraToOwnWifi,
@@ -32,6 +33,8 @@ import {
 import { cameraFromJournal, lookFor } from '@/camera/multiview/stage';
 import { useMultiviewStage } from '@/camera/multiview/stageStore';
 import type { MultiviewCamera, MultiviewNetwork } from '@/camera/multiview/types';
+import { createWatcherSession, relayTransport } from '@/camera/watcher/createWatcherSession';
+import type { RelayHostAdvert } from '@/camera/watcher/transport';
 import { Icon } from '@/components/icon';
 import { Spinner } from '@/components/spinner';
 import { Squircle } from '@/components/squircle';
@@ -43,7 +46,7 @@ import { useLiveUi } from '@/features/live/liveUiStore';
 import { MonitorRecordLamp } from '@/features/live/record/LiveRecordButton';
 import { usePreferences } from '@/state/preferences';
 import { useSavedCameras } from '@/state/savedCameras';
-import { addChoices } from './addChoices';
+import { addChoices, feedChoices } from './addChoices';
 import { FocusedControls } from './FocusedControls';
 import { computeMultiviewLayout } from './multiviewLayout';
 import { AddCameraSheet, CameraSettingsSheet, ExitSheet, GroupStopSheet } from './MultiviewSheets';
@@ -51,13 +54,21 @@ import { MultiviewTile } from './MultiviewTile';
 
 const IDLE = new Set(['idle', 'disconnected', 'failed']);
 
+/**
+ * Other phones' shared feeds can be watched on the stage on phones and in the web preview. Inside
+ * the desktop app the relay is Rust's and serves one picture, so the stage offers none there.
+ */
+const FEEDS = !desktopCameraEnabled;
+
 /** One coordinator for the screen's life; leaving closes every link (cameras keep recording). */
 function useCoordinator(native: boolean): MultiviewCoordinator {
   const ref = useRef<MultiviewCoordinator | null>(null);
   if (!ref.current) {
     const c: MultiviewCoordinator = new MultiviewCoordinator({
       createSession: (camera) =>
-        native && !camera.demoScene
+        camera.feed
+          ? createWatcherSession()
+          : native && !camera.demoScene
           ? createNativeTileSession(camera, {
               hostsInUse: () =>
                 c
@@ -69,6 +80,12 @@ function useCoordinator(native: boolean): MultiviewCoordinator {
       takesTurn: (camera) => !camera.demoScene,
       connectOptions: async (camera) => (camera.path ? { wifiPassword: await readNetworkPassword(camera.path.ssid) } : undefined),
       restoreAccessPoint: (session) => restoreNativeAccessPoint(session),
+      pathReady: native
+        ? () => {
+            const network = useMultiviewStage.getState().network;
+            return network && !network.hotspot ? phoneOnNetwork(network.ssid) : null;
+          }
+        : undefined,
       onMembersChanged: (cameras) => useMultiviewStage.getState().members(cameras),
       log: __DEV__ ? (line) => console.log(`[multiview] ${line}`) : undefined,
     });
@@ -77,7 +94,13 @@ function useCoordinator(native: boolean): MultiviewCoordinator {
   useEffect(() => {
     const c = ref.current!;
     c.start();
-    return () => c.dispose();
+    // Repairs wait while the app is away and for 3 s after it returns (pictures rebuild first).
+    c.setApplicationActive(AppState.currentState !== 'background' && AppState.currentState !== 'inactive');
+    const sub = AppState.addEventListener('change', (state) => c.setApplicationActive(state === 'active'));
+    return () => {
+      sub.remove();
+      c.dispose();
+    };
   }, []);
   return ref.current;
 }
@@ -159,6 +182,7 @@ export default function MultiviewScreen() {
   const [stopOpen, setStopOpen] = useState(false);
   const [returning, setReturning] = useState(false);
   const [nearby, setNearby] = useState<DiscoveredCamera[]>([]);
+  const [hosts, setHosts] = useState<RelayHostAdvert[]>([]);
   const [wifiName, setWifiName] = useState<string | null>(null);
 
   const selected = stage.selected;
@@ -241,13 +265,23 @@ export default function MultiviewScreen() {
     if (appSession.kind !== 'native') return;
     return appSession.startScan(setNearby);
   }, [addOpen, native, appSession]);
+  // Add sheet: other phones sharing a feed on this network.
+  useEffect(() => {
+    if (!addOpen || !FEEDS) return;
+    return relayTransport().browse((e) => setHosts(e.hosts));
+  }, [addOpen]);
 
   const onStage = snap.tiles.flatMap((t) => (t.camera ? [t.camera.id] : []));
   const demoChoices = DEMO_MULTIVIEW_CAMERAS.filter((c) => !onStage.includes(c.id)).slice(0, 4 - snap.members);
   const groups = useMemo(
-    () => (stage.network ? addChoices(saved, nearby, stage.network, onStage) : { onNetwork: [], toMove: [] }),
+    () => (stage.network ? addChoices(saved, nearby, stage.network, onStage, (c) => coordinator.admission(c)) : { onNetwork: [], toMove: [] }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [saved, nearby, stage.network, onStage.join()],
+    [saved, nearby, stage.network, onStage.join(), coordinator],
+  );
+  const feeds = useMemo(
+    () => (FEEDS && snap.members < 4 ? feedChoices(hosts, onStage) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [hosts, onStage.join(), snap.members],
   );
 
   const pick = (camera: MultiviewCamera) => {
@@ -275,11 +309,12 @@ export default function MultiviewScreen() {
   };
 
   const confirmExit = async () => {
-    const { pending } = await coordinator.close();
+    const { pending, message } = await coordinator.close();
     const owed = stage.pendingReset.map((c) => c.id);
     stage.returned(owed.filter((id) => !pending.some((p) => p.id === id) && snap.tiles.some((t) => t.camera?.id === id)));
     if (pending.length) {
-      setExitError(`${pending.map((p) => p.name).join(', ')} still on ${stage.network?.ssid ?? 'the shared network'}.`);
+      // Unfinished returns stay owed (the empty stage offers them again); Close anyway leaves.
+      setExitError(`${pending.map((p) => p.name).join(', ')} still on ${stage.network?.ssid ?? 'the shared network'}. ${message ?? ''}`.trim());
       return;
     }
     setExitOpen(false);
@@ -325,6 +360,7 @@ export default function MultiviewScreen() {
               large={layout.main === tile.slot}
               onPress={() => onTilePress(tile.slot)}
               onLongPress={() => tile.camera && setSettingsSlot(tile.slot)}
+              onOptions={() => tile.camera && setSettingsSlot(tile.slot)}
               onReconnect={() => void coordinator.reconnect(tile.slot)}
             />
           ))
@@ -440,6 +476,7 @@ export default function MultiviewScreen() {
         demo={!native}
         demoChoices={demoChoices}
         groups={groups}
+        feeds={feeds}
         network={network}
         networkLocked={snap.members > 0}
         currentSsid={wifiName}
@@ -457,7 +494,14 @@ export default function MultiviewScreen() {
         look={lookFor(stage, settingsTile?.camera?.id)}
         onClose={() => setSettingsSlot(null)}
         onLook={(patch) => settingsTile?.camera && stage.setLook(settingsTile.camera.id, patch)}
-        onRecord={() => settingsSlot != null && void coordinator.record(settingsSlot)}
+        onRecord={() => {
+          if (settingsSlot == null || !settingsTile?.session) return;
+          // A shared feed records through the host phone, under the control it granted.
+          if (settingsTile.feed) {
+            const c = settingsTile.session.control;
+            void (settingsTile.recording ? c.stopRecording() : c.startRecording()).catch(() => {});
+          } else void coordinator.record(settingsSlot);
+        }}
         onControls={() => {
           if (settingsSlot == null) return;
           stage.focus(settingsSlot);
@@ -476,15 +520,19 @@ export default function MultiviewScreen() {
       <ExitSheet
         visible={exitOpen}
         restore={coordinator.restoresNetworks || !!exitError}
-        closing={snap.closing}
+        closing={snap.closing || returning}
+        error={exitError}
         onCancel={() => setExitOpen(false)}
-        onConfirm={exitError ? leave : confirmExit}
+        onConfirm={confirmExit}
+        onRetry={async () => {
+          await returnOwed();
+          if (!useMultiviewStage.getState().pendingReset.length) {
+            setExitOpen(false);
+            leave();
+          }
+        }}
+        onLeave={leave}
       />
-      {exitError && exitOpen && !snap.closing ? (
-        <View pointerEvents="none" style={styles.exitError}>
-          <Text style={styles.exitErrorText}>{exitError}</Text>
-        </View>
-      ) : null}
       <GroupStopSheet
         visible={stopOpen}
         count={snap.tiles.filter((t) => t.recording).length}
@@ -521,7 +569,5 @@ function createStyles(colors: ThemeColors) {
     videoButtonPrimary: { backgroundColor: onVideo.chosen },
     videoButtonText: { fontFamily: fonts.semibold, fontSize: 15, color: onVideo.ink },
     videoButtonTextPrimary: { color: onVideo.dark },
-    exitError: { position: 'absolute' as const, left: 24, right: 24, top: 24, alignItems: 'center' as const },
-    exitErrorText: { fontFamily: fonts.medium, fontSize: 14, color: onVideo.ink, backgroundColor: onVideo.notice, borderRadius: 12, overflow: 'hidden' as const, paddingHorizontal: 14, paddingVertical: 8, textAlign: 'center' as const, ...textShadow },
   };
 }
