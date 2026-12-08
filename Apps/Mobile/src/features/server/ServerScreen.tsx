@@ -268,11 +268,13 @@ function ServerPanel() {
           <SettingsRow
             icon={Link01Icon}
             title={Copy.rows.link}
+            spokenValue={linkLabel(phase)}
             accessory={<ValueText value={linkLabel(phase)} color={linkColor} />}
           />
           <SettingsRow
             icon={Wifi01Icon}
             title={Copy.rows.network}
+            spokenValue={networkValue()}
             accessory={<ValueText value={networkValue()} />}
           />
           <SettingsRow
@@ -303,6 +305,7 @@ function ServerPanel() {
           <SettingsRow
             icon={device?.charging ? BatteryCharging01Icon : SmartPhone01Icon}
             title={Copy.rows.phone}
+            spokenValue={phoneLabel(device)}
             accessory={<ValueText value={phoneLabel(device)} />}
             last
           />

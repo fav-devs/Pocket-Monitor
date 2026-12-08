@@ -112,7 +112,13 @@ function Gauge({ rect, axis, value }: { rect: R; axis: 'horizontal' | 'vertical'
   const z = pos(0);
   const m = value != null ? pos(value) : null;
   return (
-    <View pointerEvents="none" style={{ position: 'absolute', left: rect.x, top: rect.y, width: rect.width, height: rect.height }}>
+    <View
+      pointerEvents="none"
+      accessible
+      accessibilityLabel={vertical ? 'Tilt' : 'Level'}
+      accessibilityValue={{ text: value == null ? 'No level data' : levelLabel(value) }}
+      style={{ position: 'absolute', left: rect.x, top: rect.y, width: rect.width, height: rect.height }}
+    >
       <Svg width={rect.width} height={rect.height}>
         {vertical ? (
           <Rect x={across - h} y={start} width={LEVEL_GAUGE.band} height={end - start} rx={h} fill="rgba(0,0,0,0.32)" />

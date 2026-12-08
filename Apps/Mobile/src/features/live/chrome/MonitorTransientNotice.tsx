@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Platform, Text, View } from 'react-native';
 import type { CameraNotice } from '@/camera';
+import { announce } from '@/components/announce';
 import { fonts, type ThemeColors, useTheme, useThemedStyles } from '@/constants/theme';
 import { onVideo } from './primitives';
 
@@ -21,6 +22,7 @@ export function MonitorTransientNotice({ notices, onExpire, top }: { notices: Ca
   useEffect(() => {
     if (!latest) return;
     setShown(latest);
+    announce(latest.message);
     opacity.setValue(0);
     Animated.timing(opacity, { toValue: 1, duration: 200, useNativeDriver: Platform.OS !== 'web' }).start();
     const t = setTimeout(() => {

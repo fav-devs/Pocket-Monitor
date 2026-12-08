@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { GestureDetector, PointerType, usePanGesture } from 'react-native-gesture-handler';
 import type { PicturePoint, PictureRect } from '@/camera';
 import { onVideo } from '../chrome/primitives';
@@ -117,7 +117,10 @@ export function FeedGestureWell({ picture, enabled, handlers }: { picture: Rect;
     <GestureDetector gesture={pan}>
       <View
         testID="monitor.feed.well"
-        accessibilityLabel="Live picture. Tap to track or focus, hold and drag to draw a tracking box."
+        // One element for VoiceOver / TalkBack; not focusable on the web (no focus ring on the picture).
+        accessible={Platform.OS !== 'web'}
+        accessibilityLabel="Live picture"
+        accessibilityHint="Tap to track or focus. Hold and drag to draw a tracking box."
         style={{ position: 'absolute', left: picture.x, top: picture.y, width: picture.width, height: picture.height }}
       >
         {draft ? (

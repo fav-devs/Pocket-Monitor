@@ -16,6 +16,7 @@ import { ArrowLeft01Icon, LiveStreaming01Icon, SmartPhone01Icon, Tick02Icon } fr
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { controlCopy, relay, type RelayHost, type RelayHosts, type RelayInfo } from '@/camera/desktop/relay';
 import { isTauri } from '@/camera/desktop/tauri';
+import { joinLabel } from '@/components/a11y';
 import { Button } from '@/components/button';
 import { Icon } from '@/components/icon';
 import { Spinner } from '@/components/spinner';
@@ -122,7 +123,7 @@ function HostRow({ host, selected, onPress, last }: { host: RelayHost; selected:
 function Readout({ label, value, last }: { label: string; value: string; last?: boolean }) {
   const styles = useThemedStyles(createStyles);
   return (
-    <View style={[styles.readout, !last && styles.rowBorder]}>
+    <View accessible accessibilityLabel={joinLabel(label, value)} style={[styles.readout, !last && styles.rowBorder]}>
       <Text style={styles.readoutLabel}>{label}</Text>
       <Text style={styles.readoutValue} numberOfLines={1}>
         {value}
@@ -171,11 +172,11 @@ function Watching({ info }: { info: RelayInfo }) {
             {controlCopy(info)}
           </Text>
           {canRequest ? (
-            <Pressable accessibilityRole="button" onPress={() => void relay.control(true)} hitSlop={8} style={styles.textAction}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Request control" onPress={() => void relay.control(true)} hitSlop={8} style={styles.textAction}>
               <Text style={styles.textActionLabel}>Request</Text>
             </Pressable>
           ) : canRelease ? (
-            <Pressable accessibilityRole="button" onPress={() => void relay.control(false)} hitSlop={8} style={styles.textAction}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Release control" onPress={() => void relay.control(false)} hitSlop={8} style={styles.textAction}>
               <Text style={styles.textActionLabel}>Release</Text>
             </Pressable>
           ) : null}

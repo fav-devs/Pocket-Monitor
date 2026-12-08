@@ -170,6 +170,7 @@ export function GestureSettings() {
                 icon={GESTURE_ICONS[gesture.key]}
                 title={gesture.label}
                 subtitle={hold != null ? secondsText(hold) : undefined}
+                spokenValue={actionLabel(map[gesture.key])}
                 accessory={<ValueText value={actionLabel(map[gesture.key])} />}
                 chevron
                 disabled={!ready}
@@ -181,6 +182,7 @@ export function GestureSettings() {
         <SettingsRow
           icon={Clapping01Icon}
           title="Double clap"
+          spokenValue={microphoneOff ? 'Microphone off' : 'Recentre'}
           accessory={<ValueText value={microphoneOff ? 'Microphone off' : 'Recentre'} />}
           last
         />

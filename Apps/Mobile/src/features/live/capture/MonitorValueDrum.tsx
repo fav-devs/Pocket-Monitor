@@ -116,11 +116,14 @@ export function MonitorValueDrum({
 
   return (
     <View
+      accessible
       accessibilityRole="adjustable"
       accessibilityLabel={accessibilityLabel}
       accessibilityValue={{ text: options[shown] ?? '' }}
+      accessibilityState={{ disabled: !!disabled }}
       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
       onAccessibilityAction={(e) => {
+        if (disabled) return;
         if (e.nativeEvent.actionName === 'increment') step(1);
         if (e.nativeEvent.actionName === 'decrement') step(-1);
       }}
@@ -128,8 +131,11 @@ export function MonitorValueDrum({
     >
       {showChevrons ? (
         <Pressable
+          accessibilityRole="button"
           accessibilityLabel="Previous value"
+          accessibilityState={{ disabled: !!disabled || index <= 0 }}
           disabled={disabled || index <= 0}
+          hitSlop={compact ? { left: 6, right: 6 } : undefined}
           onPress={() => step(-1)}
           style={[styles.chevron, compact && styles.chevronCompact, index <= 0 && styles.faint]}
         >
@@ -149,8 +155,12 @@ export function MonitorValueDrum({
             return (
               <Pressable
                 key={`${label}-${i}`}
+                // The drum is one adjustable element on phones; on the web each value is a button.
                 accessibilityElementsHidden
                 importantForAccessibility="no"
+                accessibilityRole="button"
+                accessibilityLabel={accessibilityLabel ? `${accessibilityLabel} ${label}` : label}
+                accessibilityState={{ selected, disabled: !!disabled }}
                 disabled={disabled}
                 onPress={() => {
                   if (i !== index) {
@@ -185,8 +195,11 @@ export function MonitorValueDrum({
       </GestureDetector>
       {showChevrons ? (
         <Pressable
+          accessibilityRole="button"
           accessibilityLabel="Next value"
+          accessibilityState={{ disabled: !!disabled || index >= options.length - 1 }}
           disabled={disabled || index >= options.length - 1}
+          hitSlop={compact ? { left: 6, right: 6 } : undefined}
           onPress={() => step(1)}
           style={[styles.chevron, compact && styles.chevronCompact, index >= options.length - 1 && styles.faint]}
         >

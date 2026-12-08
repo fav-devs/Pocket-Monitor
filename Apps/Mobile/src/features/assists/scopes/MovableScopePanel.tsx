@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
@@ -39,6 +39,8 @@ export interface MovableScopePanelProps {
   fixedScale?: number;
   onOpenOptions?: () => void;
   accessibilityLabel: string;
+  /** Optional (additive). What a screen reader reads after the label (a meter's reading). */
+  accessibilityValue?: string;
   children: (size: Size) => ReactNode;
 }
 
@@ -66,6 +68,7 @@ export function MovableScopePanel({
   fixedScale,
   onOpenOptions,
   accessibilityLabel,
+  accessibilityValue,
   children,
 }: MovableScopePanelProps) {
   const slot = layoutSlot(canvas.width, canvas.height, WIDE_LAYOUT_MIN_WIDTH);
@@ -233,8 +236,15 @@ export function MovableScopePanel({
       <GestureDetector gesture={gestures.body}>
         <View
           testID={`monitor.panel.${id}`}
+          // One element for VoiceOver / TalkBack (its options on a long press); the web keeps it out of the tab order.
+          accessible={Platform.OS !== 'web'}
           accessibilityLabel={accessibilityLabel}
+          accessibilityValue={accessibilityValue ? { text: accessibilityValue } : undefined}
           accessibilityHint={onOpenOptions ? 'Drag to move. Hold for options.' : 'Drag to move.'}
+          accessibilityActions={onOpenOptions ? [{ name: 'longpress', label: 'Options' }] : undefined}
+          onAccessibilityAction={(e) => {
+            if (e.nativeEvent.actionName === 'longpress') onOpenOptions?.();
+          }}
           style={{ width: size.width, height: size.height }}
           // Mouse / trackpad: the grabber shows while the pointer is over the plate.
           onPointerEnter={() => {
@@ -257,6 +267,8 @@ export function MovableScopePanel({
       {showGrip ? (
         <GestureDetector gesture={gestures.grip}>
           <View
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
             accessibilityLabel={`Resize ${accessibilityLabel}`}
             style={{ position: 'absolute', left: size.width - 30, top: size.height - 30, width: 44, height: 44, paddingLeft: 12, paddingTop: 12 }}
           >

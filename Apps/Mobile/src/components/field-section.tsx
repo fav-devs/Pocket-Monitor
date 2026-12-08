@@ -30,7 +30,7 @@ export function FieldSection({
 					/>
 				</View>
 			) : (
-				<Text style={styles.title}>{title}</Text>
+				<Text accessibilityRole="header" style={styles.title}>{title}</Text>
 			)}
 			{children ? <View style={styles.body}>{children}</View> : null}
 		</View>

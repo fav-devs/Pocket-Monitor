@@ -39,6 +39,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { type GestureResponderEvent, Platform, Pressable, ScrollView, Text, View, useWindowDimensions, type LayoutRectangle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { type CameraMediaItem, useCameraSession } from '@/camera';
+import { joinLabel } from '@/components/a11y';
 import { Chip } from '@/components/chip';
 import { ChipRow } from '@/components/field-section';
 import { Sheet } from '@/components/sheet';
@@ -526,6 +527,8 @@ export default function PlaybackScreen() {
               : 'Low-Res';
   // Low-Res ↔ Original: switch when both exist, or fetch the original from the Low-Res title.
   const canSwitchRendition = isVideo && !desktop && !fromPhone && engine.kind === 'video' && !!lowResUri && (!!localUri || !!session.media.download);
+  const renditionTitle =
+    transfer && canSwitchRendition && playingLowRes ? `Original ${Math.round(transfer.fraction * 100)}%` : conform ? `${rendition} · ${conform}p` : rendition;
   const switchRendition = () => {
     resumeAt.current = engine.position;
     if (playingLowRes) {
@@ -898,13 +901,14 @@ export default function PlaybackScreen() {
               </View>
               <Pressable
                 accessibilityRole={canSwitchRendition ? 'button' : 'text'}
-                accessibilityLabel={canSwitchRendition ? (playingLowRes ? (localUri ? 'Play the original' : 'Download and play the original') : 'Play the low-res copy') : undefined}
+                accessibilityLabel={joinLabel(renditionTitle, item.fileName)}
+                accessibilityHint={canSwitchRendition ? (playingLowRes ? (localUri ? 'Plays the original' : 'Downloads and plays the original') : 'Plays the low-res copy') : undefined}
                 disabled={!canSwitchRendition}
                 onPress={switchRendition}
                 style={({ pressed }) => [styles.titleBlock, pressed && { opacity: 0.65 }]}
               >
                 <Text numberOfLines={1} style={styles.title}>
-                  {transfer && canSwitchRendition && playingLowRes ? `Original ${Math.round(transfer.fraction * 100)}%` : conform ? `${rendition} · ${conform}p` : rendition}
+                  {renditionTitle}
                 </Text>
                 <Text numberOfLines={1} style={styles.subtitle}>
                   {item.fileName}

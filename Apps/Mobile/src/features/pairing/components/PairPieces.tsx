@@ -2,6 +2,7 @@ import { Camera01Icon, SmartPhone01Icon, Tick02Icon } from '@hugeicons/core-free
 import type { IconSvgElement } from '@hugeicons/react-native';
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { joinLabel } from '@/components/a11y';
 import { Icon } from '@/components/icon';
 import { Spinner } from '@/components/spinner';
 import { Squircle } from '@/components/squircle';
@@ -34,7 +35,7 @@ export function InstructionCard({ instruction }: { instruction: Instruction }) {
   const styles = useThemedStyles(createStyles);
   return (
     <View style={styles.card}>
-      <View style={styles.cardHeading}>
+      <View style={styles.cardHeading} accessibilityRole="header" accessible accessibilityLabel={instruction.title}>
         <Squircle width={28} height={28} radius={9} color={colors.surfaceStrong}>
           <Icon icon={instruction.icon === 'camera' ? Camera01Icon : SmartPhone01Icon} size={15} color={colors.foreground} />
         </Squircle>
@@ -121,7 +122,7 @@ export function ChoiceRow({
     <Pressable
       testID={testID}
       accessibilityRole="radio"
-      accessibilityLabel={accessibilityLabel ?? title}
+      accessibilityLabel={accessibilityLabel ?? joinLabel(title, subtitle, meta, badge, bars !== undefined && `Signal ${bars} of 4`)}
       accessibilityState={{ selected, checked: selected, disabled: !!disabled }}
       disabled={disabled}
       onPress={onPress}
@@ -167,7 +168,6 @@ export function DeviceRow({ device, onPress, last }: { device: DeviceRowItem; on
   return (
     <ChoiceRow
       testID={`pair.device.${device.id}`}
-      accessibilityLabel={`Select ${device.name}`}
       icon={Camera01Icon}
       title={device.name}
       subtitle={device.subtitle}

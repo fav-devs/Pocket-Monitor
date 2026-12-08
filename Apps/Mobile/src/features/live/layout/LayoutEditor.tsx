@@ -125,7 +125,7 @@ export function EditLayoutPrompt({ point, bounds, onClose }: { point: { x: numbe
   const top = Math.min(Math.max(8, point.y - 64), bounds.height - 52);
   return (
     <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }}>
-      <Pressable accessibilityLabel="Dismiss" style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} onPress={onClose} />
+      <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} onPress={onClose} />
       <Pressable
         testID="monitor.layout.prompt"
         accessibilityRole="button"

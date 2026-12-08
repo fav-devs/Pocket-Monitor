@@ -23,6 +23,11 @@ function ToolRow({ tool, last, onOpen }: { tool: AssistTool; last: boolean; onOp
       iconColor={on ? colors.inkForeground : undefined}
       title={ASSIST_TITLES[tool]}
       subtitle={playbackOn ? 'On in playback' : undefined}
+      spokenValue={on ? 'On' : 'Off'}
+      accessibilityActions={[{ name: 'toggle', label: on ? 'Turn off' : 'Turn on' }]}
+      onAccessibilityAction={(e) => {
+        if (e.nativeEvent.actionName === 'toggle') setOn(tool, !on);
+      }}
       onPress={onOpen}
       chevron
       last={last}

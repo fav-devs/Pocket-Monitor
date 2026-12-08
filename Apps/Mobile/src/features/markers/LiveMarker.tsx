@@ -1,5 +1,7 @@
 import { Flag02Icon } from '@hugeicons/core-free-icons';
+import { useEffect } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
+import { announce } from '@/components/announce';
 import { Icon } from '@/components/icon';
 import { fonts, useThemedStyles } from '@/constants/theme';
 import { MARKER_SWATCH, markerClock, tagKey, toastTags } from '@/core/markers';
@@ -43,6 +45,8 @@ export function MarkerToast({ top, maxWidth }: { top: number; maxWidth: number }
     const list = shown.ref.kind === 'take' ? s.takes.find((t) => t.id === (shown.ref as { takeId: string }).takeId)?.markers : s.clips[(shown.ref as { itemId: string }).itemId]?.markers;
     return list?.find((m) => m.id === shown.markerId);
   });
+  const spoken = line ? line.text : shown ? `Marker ${shown.number}` : null;
+  useEffect(() => announce(spoken), [spoken]);
   if (line) {
     return (
       <View pointerEvents="none" style={[styles.wrap, { top }]}>

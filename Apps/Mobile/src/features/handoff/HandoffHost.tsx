@@ -13,6 +13,7 @@ import { usePathname } from 'expo-router';
 import { useEffect } from 'react';
 import { Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { announce } from '@/components/announce';
 import { Icon } from '@/components/icon';
 import { fonts, useThemedStyles } from '@/constants/theme';
 import { DownloadSession, sendLabel, waitingClipCount } from '@/core/handoff';
@@ -53,6 +54,9 @@ function HandoffToastView() {
   const waiting = useHandoff((s) => waitingClipCount(s.outbox));
   const overPicture = isFullBleed(usePathname() ?? '');
   const narrow = useWindowDimensions().width < 600;
+
+  const spoken = !toast ? null : toast.kind === 'notice' ? toast.text : waiting > 0 ? sendLabel(waiting) : null;
+  useEffect(() => announce(spoken), [spoken]);
 
   useEffect(() => {
     if (!toast) return;

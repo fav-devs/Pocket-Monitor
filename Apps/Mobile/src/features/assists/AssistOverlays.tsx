@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { View, type LayoutChangeEvent } from 'react-native';
 import { useCamera, useCameraSession } from '@/camera';
 import type { ColorMode, PictureRect } from '@/camera/types';
-import { evMeterFrame, evMeterValue, type Insets, type Rect } from '@/core/media';
+import { evLabel, evMeterFrame, evMeterValue, type Insets, type Rect } from '@/core/media';
 import { useScopeBundle } from '@/features/picture/frameSample';
 import { useDesktopScopeBundle, useDesktopScopeSource } from '@/features/picture/desktop/scopes';
 import { useAssists, usePictureEffects, useSourceTransfer, type AssistContext } from '@/state/assists';
@@ -155,6 +155,7 @@ function EVOverlay({
       fixedScale={1}
       enabled={enabled}
       accessibilityLabel="EV meter"
+      accessibilityValue={value == null ? 'No reading' : evLabel(value)}
     >
       {() => <EVMeter value={value} width={frame.width} height={frame.height} />}
     </MovableScopePanel>

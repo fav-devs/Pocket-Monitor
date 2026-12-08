@@ -883,7 +883,7 @@ function GorhomSheet({
 		<View style={styles.trayHeader}>
 			<View style={styles.titleRow}>
 				<View style={styles.dot} />
-				<Text style={styles.title}>{title}</Text>
+				<Text accessibilityRole="header" style={styles.title}>{title}</Text>
 			</View>
 			<View style={styles.headerActions}>
 				{action}
@@ -891,7 +891,7 @@ function GorhomSheet({
 					accessibilityRole="button"
 					accessibilityLabel={`Close ${title}`}
 					onPress={onClose}
-					hitSlop={8}
+					hitSlop={12}
 				>
 					<Icon icon={Cancel01Icon} size={20} color={colors.mutedForeground} />
 				</Pressable>
@@ -1074,7 +1074,7 @@ function PassthroughSheet({
 						<View style={styles.header}>
 							<View style={styles.titleRow}>
 								<View style={styles.dot} />
-								<Text style={styles.title}>{title}</Text>
+								<Text accessibilityRole="header" style={styles.title}>{title}</Text>
 							</View>
 							<View style={styles.headerActions}>
 								{action}
@@ -1082,7 +1082,7 @@ function PassthroughSheet({
 									accessibilityRole="button"
 									accessibilityLabel={`Close ${title}`}
 									onPress={onClose}
-									hitSlop={8}
+									hitSlop={12}
 								>
 									<Icon
 										icon={Cancel01Icon}
@@ -1192,6 +1192,14 @@ function FallbackSheet({
 					expanded ? "Drag down to close" : "Drag up for full screen"
 				}
 				accessibilityValue={{ text: expanded ? "full screen" : "preview" }}
+				accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+				onAccessibilityAction={(event) => {
+					if (event.nativeEvent.actionName === "increment") setExpanded(true);
+					else if (event.nativeEvent.actionName === "decrement") {
+						if (expanded) setExpanded(false);
+						else onClose();
+					}
+				}}
 				style={styles.handleHit}
 			>
 				<View style={[styles.handle, styles.handleMark]} />
@@ -1224,6 +1232,7 @@ function FallbackSheet({
 						]}
 					>
 						<Pressable
+							accessibilityRole="button"
 							accessibilityLabel="Close"
 							style={styles.backdrop}
 							onPress={onClose}
@@ -1247,7 +1256,7 @@ function FallbackSheet({
 									<View style={styles.header}>
 										<View style={styles.titleRow}>
 											<View style={styles.dot} />
-											<Text style={styles.title}>{title}</Text>
+											<Text accessibilityRole="header" style={styles.title}>{title}</Text>
 										</View>
 										<View style={styles.headerActions}>
 											{action}
@@ -1255,7 +1264,7 @@ function FallbackSheet({
 												accessibilityRole="button"
 												accessibilityLabel={`Close ${title}`}
 												onPress={onClose}
-												hitSlop={8}
+												hitSlop={12}
 											>
 												<Icon
 													icon={Cancel01Icon}

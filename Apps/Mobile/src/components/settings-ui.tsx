@@ -1,9 +1,10 @@
 import { type ReactNode } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, type PressableProps, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { ArrowLeft01Icon, ArrowRight01Icon } from "@hugeicons/core-free-icons";
 import type { IconSvgElement } from "@hugeicons/react-native";
+import { joinLabel } from "./a11y";
 import { Icon } from "@/components/icon";
 import { PullRefreshScrollView } from "@/components/pull-refresh-scroll-view";
 import { Squircle } from "@/components/squircle";
@@ -72,12 +73,12 @@ export function SettingsPage({
 						if (router.canGoBack()) router.back();
 						else router.replace("/");
 					}}
-					hitSlop={8}
+					hitSlop={10}
 					style={({ pressed }) => [styles.back, pressed && styles.pressed]}
 				>
 					<Icon icon={ArrowLeft01Icon} size={24} color={colors.foreground} />
 				</Pressable>
-				<Text style={styles.title}>{title}</Text>
+				<Text accessibilityRole="header" style={styles.title}>{title}</Text>
 			</View>
 			{children}
 		</PullRefreshScrollView>
@@ -130,7 +131,7 @@ export function SettingsGroup({
 	const styles = useThemedStyles(createStyles);
 	return (
 		<View style={styles.groupBlock}>
-			{label ? <Text style={styles.groupLabel}>{label}</Text> : null}
+			{label ? <Text accessibilityRole="header" style={styles.groupLabel}>{label}</Text> : null}
 			<View style={[styles.group, tone === "accent" && styles.groupAccent]}>{children}</View>
 		</View>
 	);
@@ -141,7 +142,7 @@ export function SettingsSection({ label, children }: { label: string; children: 
 	const styles = useThemedStyles(createStyles);
 	return (
 		<View style={styles.groupBlock}>
-			<Text style={styles.groupLabel}>{label}</Text>
+			<Text accessibilityRole="header" style={styles.groupLabel}>{label}</Text>
 			{children}
 		</View>
 	);
@@ -159,6 +160,10 @@ export function SettingsRow({
 	onPress,
 	disabled = false,
 	last = false,
+	spokenValue,
+	expanded,
+	accessibilityActions,
+	onAccessibilityAction,
 }: {
 	icon: IconSvgElement;
 	iconBg?: string;
@@ -167,6 +172,16 @@ export function SettingsRow({
 	subtitle?: string;
 	subtitleColor?: string;
 	accessory?: ReactNode;
+	/** Optional (additive). The accessory's words (a value, an action) for screen readers, read after the title. */
+	spokenValue?: string;
+	/** Optional (additive). The row opens and closes more rows under it. */
+	expanded?: boolean;
+	/**
+	 * Optional (additive). Screen-reader actions on a pressable row: a switch inside a pressable row is
+	 * not its own element on iOS, so the row offers it as an action.
+	 */
+	accessibilityActions?: PressableProps["accessibilityActions"];
+	onAccessibilityAction?: PressableProps["onAccessibilityAction"];
 	chevron?: boolean;
 	onPress?: () => void;
 	disabled?: boolean;
@@ -177,8 +192,17 @@ export function SettingsRow({
 	const wide = useWideLayout();
 	const well = iconBg ?? colors.surfaceStrong;
 	const tint = iconColor ?? colors.foreground;
+	// A row with nothing to press reads as one line ("Pocket 3, In use"); one with a switch or other
+	// control leaves that control its own element.
+	const grouped = !onPress && (!accessory || spokenValue != null);
+	const spoken = joinLabel(title, spokenValue, subtitle);
 	const body = (
-		<View style={[styles.row, wide && styles.rowWide, !last && styles.rowBorder, disabled && styles.disabled]}>
+		<View
+			accessible={grouped || undefined}
+			accessibilityLabel={grouped ? spoken : undefined}
+			accessibilityState={grouped && disabled ? { disabled } : undefined}
+			style={[styles.row, wide && styles.rowWide, !last && styles.rowBorder, disabled && styles.disabled]}
+		>
 			<Squircle width={SETTINGS_ICON_WELL} height={SETTINGS_ICON_WELL} radius={SETTINGS_ICON_RADIUS} color={well}>
 				<Icon icon={icon} size={18} color={tint} />
 			</Squircle>
@@ -198,7 +222,10 @@ export function SettingsRow({
 	return (
 		<Pressable
 			accessibilityRole="button"
-			accessibilityLabel={title}
+			accessibilityLabel={spoken}
+			accessibilityState={{ disabled, expanded }}
+			accessibilityActions={accessibilityActions}
+			onAccessibilityAction={onAccessibilityAction}
 			disabled={disabled}
 			onPress={onPress}
 			style={(state) => [isHovered(state) && !disabled && styles.rowHover, state.pressed && styles.pressed]}
@@ -225,6 +252,7 @@ export function SettingsDestructiveButton({
 		<Pressable
 			accessibilityRole="button"
 			accessibilityLabel={title}
+			accessibilityState={{ disabled }}
 			disabled={disabled}
 			onPress={onPress}
 			style={({ pressed }) => [styles.signOut, (pressed || disabled) && styles.pressed]}

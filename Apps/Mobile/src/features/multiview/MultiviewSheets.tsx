@@ -4,6 +4,7 @@ import { Pressable, Switch, Text, View } from 'react-native';
 import { CameraSessionScope, useCamera, type CameraSession } from '@/camera';
 import { modelDisplayName } from '@/camera/defaults';
 import type { MultiviewCamera, MultiviewNetwork, TileLook, TileSnapshot } from '@/camera/multiview/types';
+import { joinLabel } from '@/components/a11y';
 import { Button } from '@/components/button';
 import { Chip } from '@/components/chip';
 import { ChipRow, FieldSection } from '@/components/field-section';
@@ -225,7 +226,7 @@ function CameraValues({ tile }: { tile: TileSnapshot }) {
   return (
     <View style={styles.values}>
       {values.map(([k, v]) => (
-        <View key={k} style={styles.valueCell}>
+        <View key={k} accessible accessibilityLabel={joinLabel(k, v)} style={styles.valueCell}>
           <Text numberOfLines={1} style={styles.value}>
             {v}
           </Text>

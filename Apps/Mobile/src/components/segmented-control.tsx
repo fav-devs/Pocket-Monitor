@@ -38,6 +38,7 @@ export function SegmentedControl<T extends string>({
 						accessibilityRole="radio"
 						accessibilityLabel={option.accessibilityLabel ?? option.label}
 						accessibilityState={{ checked: on }}
+						hitSlop={{ top: 6, bottom: 6 }}
 						onPress={() => onChange(option.value)}
 						style={({ pressed }) => [styles.segment, on && styles.segmentOn, pressed && !on && { opacity: 0.7 }]}
 					>

@@ -147,6 +147,7 @@ export function CameraStatusCluster() {
         accessibilityRole="button"
         accessibilityLabel="Storage remaining"
         accessibilityValue={{ text: card }}
+        accessibilityState={{ disabled: locked }}
         disabled={locked}
         hitSlop={{ top: 8, bottom: 8 }}
         onPress={() => setForm((f) => (f + 1) % forms.length)}
@@ -158,7 +159,8 @@ export function CameraStatusCluster() {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={showsFps ? `Feed ${conn.videoFps} frames per second` : `Signal ${conn.signalBars} of 4 bars`}
-        hitSlop={{ top: 8, bottom: 8, right: 6 }}
+        // The bars are 20pt wide: reach 44 across without covering the card readout much.
+        hitSlop={{ top: 8, bottom: 8, left: 8, right: 16 }}
         onPress={() => setShowsFps((v) => !v)}
         style={({ pressed }) => [styles.item, pressed && styles.pressed]}
       >

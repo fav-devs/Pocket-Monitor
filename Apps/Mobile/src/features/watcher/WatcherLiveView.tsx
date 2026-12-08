@@ -18,6 +18,7 @@ import * as ScreenOrientation from 'expo-screen-orientation';
 import { useCamera, useNotices, type PictureRect } from '@/camera';
 import type { WatcherInfo } from '@/camera/watcher/mapping';
 import type { WatcherCameraSession } from '@/camera/watcher/WatcherCameraSession';
+import { joinLabel } from '@/components/a11y';
 import { Button } from '@/components/button';
 import { Chip } from '@/components/chip';
 import { ChipRow } from '@/components/field-section';
@@ -190,19 +191,19 @@ export function WatcherLiveView({
             ) : null}
           </View>
           {recording ? (
-            <View style={styles.rec} accessibilityLabel="Camera recording">
+            <View style={styles.rec} accessible accessibilityLabel="Camera recording">
               <View style={[styles.recDot, { backgroundColor: recordRed }]} />
               <Text style={[styles.recText, { color: recordRed }]}>REC</Text>
             </View>
           ) : null}
-          <Pressable accessibilityRole="button" hitSlop={8} onPress={() => setClean((c) => !c)} style={({ pressed }) => [styles.headerAction, pressed && styles.pressed]}>
+          <Pressable accessibilityRole="button" accessibilityLabel={clean ? 'Show controls' : 'Clean view'} hitSlop={8} onPress={() => setClean((c) => !c)} style={({ pressed }) => [styles.headerAction, pressed && styles.pressed]}>
             <Text style={styles.headerActionText}>{clean ? 'Controls' : 'Clean view'}</Text>
           </Pressable>
         </View>
         {!clean ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.telemetry} contentContainerStyle={styles.telemetryContent}>
             {readings.map(([label, value]) => (
-              <View key={label} style={styles.reading}>
+              <View key={label} accessible accessibilityLabel={joinLabel(label, value ?? '--')} style={styles.reading}>
                 <Text style={styles.readingLabel}>{label}</Text>
                 <Text style={styles.readingValue}>{value ?? '--'}</Text>
               </View>
@@ -232,11 +233,11 @@ export function WatcherLiveView({
                 {(['iso', 'shutter', 'zoom'] as const)
                   .filter((s) => choices[s].length > 0)
                   .map((s) => (
-                    <Pressable key={s} accessibilityRole="button" hitSlop={8} onPress={() => setMenu(s)} style={({ pressed }) => [styles.controlKey, pressed && styles.pressed]}>
+                    <Pressable key={s} accessibilityRole="button" accessibilityLabel={TITLES[s]} hitSlop={8} onPress={() => setMenu(s)} style={({ pressed }) => [styles.controlKey, pressed && styles.pressed]}>
                       <Text style={styles.controlKeyText}>{TITLES[s]}</Text>
                     </Pressable>
                   ))}
-                <Pressable accessibilityRole="button" hitSlop={8} onPress={() => session.releaseControl()} style={({ pressed }) => [styles.controlKey, pressed && styles.pressed]}>
+                <Pressable accessibilityRole="button" accessibilityLabel="Release control" hitSlop={8} onPress={() => session.releaseControl()} style={({ pressed }) => [styles.controlKey, pressed && styles.pressed]}>
                   <Text style={styles.controlKeyText}>Release</Text>
                 </Pressable>
                 <Pressable
@@ -252,6 +253,8 @@ export function WatcherLiveView({
             ) : info.control === 'available' || info.control === 'requested' ? (
               <Pressable
                 accessibilityRole="button"
+                accessibilityLabel={info.control === 'requested' ? 'Control requested' : 'Request control'}
+                accessibilityState={{ disabled: info.control === 'requested' || !live }}
                 disabled={info.control === 'requested' || !live}
                 hitSlop={8}
                 onPress={() => session.requestControl()}

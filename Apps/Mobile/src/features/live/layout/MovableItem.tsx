@@ -308,8 +308,14 @@ export function MovableItem({
         <GestureDetector gesture={gesture}>
           <View
             testID={`monitor.layout.item.${id}`}
-            accessibilityRole="adjustable"
+            accessible
+            accessibilityRole="button"
             accessibilityLabel={`Move ${label}`}
+            accessibilityState={{ selected }}
+            accessibilityActions={[{ name: 'activate' }]}
+            onAccessibilityAction={(e) => {
+              if (e.nativeEvent.actionName === 'activate') select(id);
+            }}
             style={{
               position: 'absolute',
               left: -4,

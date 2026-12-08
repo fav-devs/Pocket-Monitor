@@ -47,6 +47,7 @@ export function SupportSection({ onReport, onPrivacy }: { onReport: () => void; 
           icon={Settings02Icon}
           title="Diagnostic options"
           onPress={() => setExpanded((e) => !e)}
+          expanded={expanded}
           accessory={<Icon icon={expanded ? ArrowUp01Icon : ArrowDown01Icon} size={16} color={colors.mutedForeground} />}
           last={!expanded}
         />

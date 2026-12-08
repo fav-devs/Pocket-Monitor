@@ -373,6 +373,7 @@ export function MediaButton({ rect, onPress }: { rect: Rect; onPress: () => void
         testID="monitor.system.media"
         accessibilityRole="button"
         accessibilityLabel="Camera media"
+        accessibilityState={{ disabled: !media }}
         disabled={!media}
         hitSlop={6}
         onPress={() => {

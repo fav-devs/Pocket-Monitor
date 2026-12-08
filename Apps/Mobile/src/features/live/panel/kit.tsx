@@ -1,7 +1,8 @@
 import type { IconSvgElement } from '@hugeicons/react-native';
 import { ArrowLeft01Icon, ArrowRight01Icon } from '@hugeicons/core-free-icons';
-import type { ReactNode } from 'react';
+import { isValidElement, type ReactNode } from 'react';
 import { Pressable, Switch, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { joinLabel } from '@/components/a11y';
 import { Icon } from '@/components/icon';
 import { monitorPanel as P } from '@/constants/monitor';
 import { fonts, useThemedStyles } from '@/constants/theme';
@@ -19,7 +20,7 @@ export function PanelTitle({ children, leading }: { children: ReactNode; leading
   return (
     <View style={styles.titleRow}>
       {leading ? <View style={styles.titleLeading}>{leading}</View> : null}
-      <Text numberOfLines={1} style={styles.title}>
+      <Text accessibilityRole="header" numberOfLines={1} style={styles.title}>
         {children}
       </Text>
     </View>
@@ -31,7 +32,7 @@ export function PanelHeading({ children, trailing }: { children: ReactNode; trai
   const styles = useThemedStyles(createStyles);
   return (
     <View style={styles.headingRow}>
-      <Text numberOfLines={1} style={styles.heading}>
+      <Text accessibilityRole="header" numberOfLines={1} style={styles.heading}>
         {children}
       </Text>
       {trailing ? <View style={styles.headingTrailing}>{trailing}</View> : null}
@@ -72,6 +73,8 @@ export function PanelRow({
   icon?: IconSvgElement;
 }) {
   const styles = useThemedStyles(createStyles);
+  // A row that opens a detail reads its value too ("White balance, Auto"), not only its title.
+  const value = isValidElement<{ value?: string }>(children) && children.type === RowValue ? children.props.value : undefined;
   const body = (
     <>
       {icon ? <Icon icon={icon} size={18} color={P.muted} /> : null}
@@ -86,7 +89,7 @@ export function PanelRow({
       <Pressable
         testID={testID}
         accessibilityRole="button"
-        accessibilityLabel={title}
+        accessibilityLabel={joinLabel(title, value)}
         accessibilityState={{ disabled }}
         disabled={disabled}
         onPress={() => {
@@ -200,9 +203,10 @@ export function PanelSegments({
           <Pressable
             key={`${o}-${i}`}
             accessibilityRole="radio"
-            accessibilityLabel={o}
+            accessibilityLabel={joinLabel(o, details?.[i])}
             accessibilityState={{ checked: on, disabled }}
             disabled={disabled}
+            hitSlop={{ top: 2, bottom: 2 }}
             onPress={() => {
               haptics.selection();
               onSelect(i);

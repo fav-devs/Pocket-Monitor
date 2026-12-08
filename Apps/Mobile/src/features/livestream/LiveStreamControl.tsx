@@ -65,7 +65,9 @@ export function LiveStreamControl() {
     pill = (
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={live ? `Live, ${spokenElapsed(elapsed)}. End stream` : `${label}. End stream`}
+        accessibilityLabel={live ? `Live, ${spokenElapsed(elapsed)}` : label}
+        accessibilityHint="Ends the stream"
+        accessibilityState={{ disabled: phase === 'stopping' }}
         disabled={phase === 'stopping'}
         onPress={askEndStream}
         hitSlop={8}
@@ -86,7 +88,8 @@ export function LiveStreamControl() {
     pill = (
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={blocker ? `Go live. ${blocker}. Opens Settings` : 'Go live'}
+        accessibilityLabel="Go live"
+        accessibilityHint={blocker ? `${blocker}. Opens Settings` : undefined}
         onPress={() => (blocker ? router.push('/settings/sharing') : askGoLive())}
         hitSlop={8}
         style={({ pressed }) => [styles.pill, pressed && styles.pressed]}

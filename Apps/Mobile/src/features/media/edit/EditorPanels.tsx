@@ -266,6 +266,7 @@ export function FilterBody({
               <Pressable
                 key={c.id}
                 accessibilityRole="tab"
+                accessibilityLabel={c.label}
                 accessibilityState={{ selected: activeTab === c.id }}
                 onPress={() => {
                   setActiveTab(c.id);

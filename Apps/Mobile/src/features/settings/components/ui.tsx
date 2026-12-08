@@ -179,7 +179,7 @@ export function SwitchRow({
 
 /** Icon, title and a read-only value. */
 export function ValueRow({ value, valueColor, ...row }: RowBase & { value: string; valueColor?: string }) {
-  return <SettingsRow {...row} accessory={<ValueText value={value} color={valueColor} />} />;
+  return <SettingsRow {...row} spokenValue={value} accessory={<ValueText value={value} color={valueColor} />} />;
 }
 
 /** A row that opens a page, a sheet or a link. */
@@ -191,7 +191,7 @@ export function LinkRow({
 }: RowBase & { onPress: () => void; value?: string; testID?: string }) {
   return (
     <View testID={testID}>
-      <SettingsRow {...row} chevron onPress={onPress} accessory={value ? <ValueText value={value} /> : undefined} />
+      <SettingsRow {...row} chevron onPress={onPress} spokenValue={value} accessory={value ? <ValueText value={value} /> : undefined} />
     </View>
   );
 }
@@ -211,6 +211,7 @@ export function ActionRow({
       <SettingsRow
         {...row}
         iconColor={row.iconColor ?? (destructive ? colors.destructive : undefined)}
+        spokenValue={action}
         onPress={() => {
           settingsFeedback();
           onPress();

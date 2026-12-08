@@ -51,9 +51,18 @@ function ZoomRuler() {
     <GestureDetector gesture={pan}>
       <View
         collapsable={false}
+        accessible
         accessibilityRole="adjustable"
         accessibilityLabel="Continuous zoom"
         accessibilityValue={{ text: zoomLabel(zoom.factor) }}
+        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+        onAccessibilityAction={(e) => {
+          // A tenth of the ruler per swipe, as the zoom chip does.
+          const z = session.getState().zoom;
+          const next = Math.min(1, Math.max(0, zoomToUnit(z, z.factor) + (e.nativeEvent.actionName === 'increment' ? 0.1 : -0.1)));
+          cancelZoomRamp();
+          session.control.setZoom(Math.round(unitToZoom(z, next) * 10) / 10).catch(() => {});
+        }}
         onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
         style={styles.ruler}
       >

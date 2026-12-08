@@ -29,6 +29,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCamera, useCameraSession } from '@/camera';
+import { joinLabel } from '@/components/a11y';
 import { Button } from '@/components/button';
 import { Icon } from '@/components/icon';
 import { Spinner } from '@/components/spinner';
@@ -111,8 +112,9 @@ function CategoryPill({ title, count, selected, onPress }: { title: string; coun
     <Pressable
       {...glass.props}
       accessibilityRole="tab"
-      accessibilityLabel={`Show ${title} media`}
+      accessibilityLabel={joinLabel(title, count)}
       accessibilityState={{ selected }}
+      hitSlop={{ top: 5, bottom: 5 }}
       onPress={onPress}
       style={({ pressed }) => [styles.pill, selected && styles.pillOn, pressed && !selected && { opacity: 0.7 }]}
     >
@@ -451,7 +453,7 @@ export default function MediaLibraryScreen() {
           style={[styles.searchInput, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
         />
         {query ? (
-          <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setQuery('')} hitSlop={8}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setQuery('')} hitSlop={14}>
             <Icon icon={Cancel01Icon} size={16} color={colors.mutedForeground} />
           </Pressable>
         ) : null}

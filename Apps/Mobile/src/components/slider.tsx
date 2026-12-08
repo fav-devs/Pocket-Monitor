@@ -6,6 +6,7 @@ import Animated, {
 	useSharedValue,
 	useAnimatedStyle,
 } from "react-native-reanimated";
+import { accessibleStep, joinLabel } from "./a11y";
 import { sliderValueAt } from "./slider-value";
 import { type ReactNode, useRef, useEffect, useCallback, useMemo, useState } from "react";
 import {
@@ -99,6 +100,17 @@ export function Slider({
 		if (text === null) return;
 		const next = valueFromTyped(text, format, min, max);
 		if (next === null || next === clamped) return;
+		runOnUI((value: number) => {
+			"worklet";
+			shown.set(value);
+		})(next);
+		callbacks.current.onChange(next);
+		callbacks.current.onEnd(next);
+	};
+	// VoiceOver / TalkBack swipe up and down: a step (or a twentieth of a fine range) at a time.
+	const stepBy = (direction: 1 | -1) => {
+		const next = accessibleStep(clamped, direction, min, max, step);
+		if (next === clamped) return;
 		runOnUI((value: number) => {
 			"worklet";
 			shown.set(value);
@@ -218,8 +230,9 @@ export function Slider({
 						) : editable ? (
 							<Pressable
 								accessibilityRole="button"
-								accessibilityLabel={`${label ?? "Value"}, ${shownText}. Tap to type a number`}
-								hitSlop={8}
+								accessibilityLabel={joinLabel(label ?? "Value", shownText)}
+								accessibilityHint="Type a number"
+								hitSlop={12}
 								onPress={() => setTyping(shownText.replace(unit, "").trim())}
 							>
 								<Text style={[styles.value, styles.valueTappable]}>{shownText}</Text>
@@ -233,7 +246,7 @@ export function Slider({
 							<Pressable
 								accessibilityRole="button"
 								accessibilityLabel={`Reset ${label ?? "value"}`}
-								hitSlop={6}
+								hitSlop={10}
 								onPress={() => {
 									const next = Math.max(min, Math.min(max, resetValue));
 									runOnUI((value: number) => {
@@ -264,9 +277,15 @@ export function Slider({
 			) : null}
 			<GestureDetector gesture={pan}>
 				<View
+					accessible
 					accessibilityRole="adjustable"
 					accessibilityLabel={label ?? "Slider"}
 					accessibilityValue={{ text: format(clamped) }}
+					accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+					onAccessibilityAction={(event) => {
+						if (event.nativeEvent.actionName === "increment") stepBy(1);
+						else if (event.nativeEvent.actionName === "decrement") stepBy(-1);
+					}}
 					style={styles.hit}
 					onLayout={(event: LayoutChangeEvent) => {
 						width.set(event.nativeEvent.layout.width);

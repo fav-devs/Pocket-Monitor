@@ -98,7 +98,7 @@ export function ExposurePresets() {
         trailing={
           <PanelToggleKey
             label="Save"
-            accessibilityLabel="Save current exposure and white balance as a preset"
+            accessibilityLabel="Save preset"
             on={naming}
             onPress={() => {
               setEditing(null);

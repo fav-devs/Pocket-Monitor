@@ -8,7 +8,7 @@ export function SectionTitle({ title, dot }: { title: string; dot?: string }) {
 	return (
 		<View style={styles.row}>
 			<View style={[styles.dot, { backgroundColor: dot ?? colors.dotPink }]} />
-			<Text style={styles.title}>{title}</Text>
+			<Text accessibilityRole="header" style={styles.title}>{title}</Text>
 		</View>
 	);
 }

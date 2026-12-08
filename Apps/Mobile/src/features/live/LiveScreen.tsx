@@ -527,6 +527,7 @@ export default function LiveScreen() {
       {/* Edit layout: a tap on the picture clears the selection. */}
       {editing ? (
         <Pressable
+          accessibilityRole="button"
           accessibilityLabel="Clear selection"
           onPress={() => useLayoutEditor.getState().select(null)}
           style={[rectStyle(layout.stage), { backgroundColor: 'rgba(0,0,0,0.18)' }]}

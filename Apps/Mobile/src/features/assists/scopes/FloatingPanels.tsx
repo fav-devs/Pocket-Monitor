@@ -1,5 +1,5 @@
 import { useCamera } from '@/camera';
-import { SCOPE_BASE_SIZE, falseColorReference, middleGrayPaperIRE, transferLabel, type Insets, type Point, type Rect, type Size } from '@/core/media';
+import { SCOPE_BASE_SIZE, falseColorReference, middleGrayPaperIRE, ndChipLabel, transferLabel, type Insets, type Point, type Rect, type Size } from '@/core/media';
 import { useScopeBundle } from '@/features/picture/frameSample';
 import { platesFor, useDesktopScopeBundle, useDesktopScopeSource } from '@/features/picture/desktop/scopes';
 import { useAssists, useSourceTransfer, type AssistContext, type AssistTool } from '@/state/assists';
@@ -107,7 +107,7 @@ export function FloatingPanels({ context, canvas, clearance, obstacles, effects,
         </MovableScopePanel>
       ) : null}
       {on.ND ? (
-        <MovableScopePanel id="ndMeter" baseSize={SCOPE_BASE_SIZE.ndMeter} defaultCenter={DEFAULTS.ndMeter} resizable={false} fixedScale={1} onOpenOptions={open('ND')} accessibilityLabel="ND Suggestion" {...common}>
+        <MovableScopePanel id="ndMeter" baseSize={SCOPE_BASE_SIZE.ndMeter} defaultCenter={DEFAULTS.ndMeter} resizable={false} fixedScale={1} onOpenOptions={open('ND')} accessibilityLabel="ND Suggestion" accessibilityValue={ndChipLabel(bundle?.nd ?? null, options.nd.notation, 'Waiting for picture')} {...common}>
           {(s) => <NDChip reading={bundle?.nd ?? null} notation={options.nd.notation} width={s.width} height={s.height} />}
         </MovableScopePanel>
       ) : null}

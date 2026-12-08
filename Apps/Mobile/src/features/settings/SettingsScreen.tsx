@@ -83,6 +83,7 @@ export default function SettingsScreen() {
                   <SettingsRow
                     icon={info.icon}
                     title={info.title}
+                    spokenValue={id === 'about' ? appVersion() : undefined}
                     accessory={id === 'about' ? <ValueText value={appVersion()} /> : undefined}
                     onPress={() => open(id)}
                     chevron

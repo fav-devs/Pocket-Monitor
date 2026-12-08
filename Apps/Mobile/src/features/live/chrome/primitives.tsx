@@ -151,7 +151,7 @@ export function VideoPill({
       accessibilityState={{ selected: chosen, disabled }}
       disabled={disabled}
       onPress={onPress}
-      hitSlop={{ top: 8, bottom: 8, left: 3, right: 3 }}
+      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
       style={({ pressed }) => [styles.pill, chosen && styles.pillChosen, pressed && styles.pressed, style]}
     >
       {children}

@@ -2,6 +2,7 @@ import type { IconSvgElement } from '@hugeicons/react-native';
 import { MinusSignIcon, PlusSignIcon } from '@hugeicons/core-free-icons';
 import type { ReactNode } from 'react';
 import { Pressable, Switch, Text, View } from 'react-native';
+import { hitSlopFor } from '@/components/a11y';
 import { Chip } from '@/components/chip';
 import { ChipRow } from '@/components/field-section';
 import { Icon } from '@/components/icon';
@@ -140,7 +141,7 @@ export function ToggleRow({
 /** Caps 11pt muted heading over a group of controls (FieldSection's title). */
 export function FieldLabel({ children }: { children: ReactNode }) {
   const styles = useThemedStyles(createStyles);
-  return <Text style={styles.fieldLabel}>{children}</Text>;
+  return <Text accessibilityRole="header" style={styles.fieldLabel}>{children}</Text>;
 }
 
 /** A short muted line under a control, where the label isn't enough. */
@@ -277,7 +278,7 @@ function StepperKey({ icon, label, disabled, onPress }: { icon: IconSvgElement; 
       accessibilityLabel={label}
       accessibilityState={{ disabled }}
       disabled={disabled}
-      hitSlop={4}
+      hitSlop={hitSlopFor(36)}
       onPress={() => {
         haptics.selection();
         onPress();

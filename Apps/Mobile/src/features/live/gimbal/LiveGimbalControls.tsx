@@ -175,7 +175,8 @@ export function GimbalLockChip({ onUnlock }: { onUnlock: () => void }) {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel="Gimbal locked. Tap to unlock."
+      accessibilityLabel="Gimbal locked"
+      accessibilityHint="Unlocks the gimbal"
       onPress={onUnlock}
       hitSlop={10}
       style={({ pressed }) => [styles.lockChip, pressed && styles.pressed]}
