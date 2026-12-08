@@ -80,6 +80,10 @@ export const MultiviewCopy = {
   connectionFailed: 'Connection failed',
   couldNotRestore: 'Could not restore preview. Tap Reconnect to try again.',
   duplicate: 'This camera is already in Multiview.',
+  notQualified: 'Multiview preview is not available for this camera model yet.',
+  sharedNetworkLost: 'Shared network unavailable. Rejoin it, then reconnect this camera.',
+  pairingDeferred: 'Camera is not ready to pair again. Please try again.',
+  closeAnyway: 'Close anyway',
   full: 'Multiview shows up to four cameras.',
   notFound:
     'Could not find this camera on the shared Wi-Fi. Check that both devices use the same network and that client isolation is off, then tap Reconnect.',
