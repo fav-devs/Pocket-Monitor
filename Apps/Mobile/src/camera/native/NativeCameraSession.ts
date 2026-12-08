@@ -45,6 +45,8 @@ import { type CameraConnectionPhase, ConnectTimeline, toUIConnectionPhase } from
 import { DumlNotificationAssembler } from '@/core/duml/assembler';
 import { decodeFrame, type DumlFrame, encodeFrame, isLiveCameraControl, isLiveCameraRead } from '@/core/duml/frame';
 import { gimbalProgram, type GimbalProgram, type GimbalWaypoint, Programs, Waypoints } from '@/core/gimbal/program';
+import { LOOP_OFF, type MotionLoop, MotionLoops } from '@/core/gimbal/loop';
+import { GimbalZoomPath, PROGRAM_ZOOM_INTERVAL_S, ProgramZoomDispatch, programZoomFailure } from '@/core/gimbal/zoomPath';
 import { GimbalStick } from '@/core/gimbal/stick';
 import {
   evToThirds,
@@ -115,7 +117,7 @@ import { ExchangeClosed, ExchangeTimeout, FrameExchange, opcodeMatcher } from '.
 import { FeedTracker, type PictureStats } from './feedTracker';
 import { mediaHandle, mediaItemId, mediaItemsOf } from './mediaMap';
 import { codecHint, coreModelFor } from './models';
-import { arrived, moveFrame, planProgram, SMOOTH_INTERVAL_S, smoothMoveAt, type TimedMove } from './motionPlan';
+import { arrived, type MovePlan, moveFrame, planContinuedPass, planProgram, SMOOTH_INTERVAL_S, smoothMoveAt, type TimedMove } from './motionPlan';
 import { mergeSighting, type Sighting, sightingOf, sortedCameras } from './scanList';
 import { LiveSetDriver, type SetResult } from './setDriver';
 import { CameraStatusReducer } from './statusReducer';
@@ -241,6 +243,9 @@ export class NativeCameraSession implements CameraSession {
   private readonly prepRestore = new GimbalPrepRestore();
   private program: GimbalProgram = gimbalProgram({ durationAB: 4, durationBC: 4 });
   private motion: { token: number; timers: Timer[]; interval: ClockTimer | null; resolve: () => void } | null = null;
+  /** Motion Control loop and zoom track (`src/core/gimbal/loop.ts`, `zoomPath.ts`). */
+  private programLoop: MotionLoop = LOOP_OFF;
+  private programZoomTrack = true;
   private motionToken = 0;
   /** Double-tap world level: the move in flight, judged on the attitude quaternion. */
   private readonly worldLevel = new WorldLevelDriver({
@@ -1896,7 +1901,17 @@ export class NativeCameraSession implements CameraSession {
       ...s,
       gimbal: {
         ...s.gimbal,
-        program: { ...s.gimbal.program, a: ui(p.a), b: ui(p.b), c: ui(p.c), legSeconds: [p.durationAB, p.durationBC], smoothness: p.smoothness, ...patch },
+        program: {
+          ...s.gimbal.program,
+          a: ui(p.a),
+          b: ui(p.b),
+          c: ui(p.c),
+          legSeconds: [p.durationAB, p.durationBC],
+          smoothness: p.smoothness,
+          loop: this.programLoop,
+          zoomTrack: this.programZoomTrack,
+          ...patch,
+        },
       },
     }));
   }
@@ -1978,13 +1993,16 @@ export class NativeCameraSession implements CameraSession {
         p.durationBC = Programs.snapDuration(options.legSeconds[1]);
       }
       if (options.smoothness !== undefined) p.smoothness = clamp(options.smoothness, 0, 1);
+      if (options.loop !== undefined) this.programLoop = MotionLoops.normalized(options.loop);
+      if (options.zoomTrack !== undefined) this.programZoomTrack = options.zoomTrack;
+      p.loop = MotionLoops.isOn(this.programLoop);
       this.program = p;
       this.syncProgramState();
     },
     runProgram: () => this.runProgram(),
     stopProgram: () => {
       this.cancelMotion(null);
-      this.syncProgramState({ status: 'idle', progress: 0, error: undefined });
+      this.syncProgramState({ status: 'idle', progress: 0, error: undefined, pass: undefined });
     },
     level: async () => {
       // Double-tap level: one timed move to the nearest world target (horizon or plumb).
@@ -2000,7 +2018,9 @@ export class NativeCameraSession implements CameraSession {
       return;
     }
     if (this.motion) return;
-    const plan = planProgram(this.program, this.currentWaypoint());
+    const program = this.program;
+    const loop = this.programLoop;
+    const plan = planProgram(program, this.currentWaypoint());
     const attitude = this.reducer.attitude;
     if (typeof plan === 'string' || !attitude) {
       const msg = plan === 'incomplete' ? 'Set A and B first' : 'Waiting for a fresh gimbal position';
@@ -2008,24 +2028,39 @@ export class NativeCameraSession implements CameraSession {
       this.syncProgramState({ status: 'idle', error: msg });
       return;
     }
+    // Linear zoom track (OpenPocketCine #387): only when the saved amounts differ, never in D-Log2,
+    // never past the current FORMAT's limit, and only with zoom feedback.
+    const zooms = this.programZoomTrack && Programs.changesZoom(program);
+    const zoomFailure = programZoomFailure(program, zooms, {
+      colorMode: this.state.format.colorMode ?? null,
+      maximum: this.state.zoom.max,
+      liveZoom: this.state.capabilities.zoom ? this.state.zoom.factor : null,
+    });
+    if (zoomFailure) {
+      this.notice(zoomFailure, 'warning');
+      this.syncProgramState({ status: 'idle', error: zoomFailure });
+      return;
+    }
     this.restStick();
     const speed = this.reducer.status.gimbalParams?.speed ?? GimbalSpeed.defaultSpeed;
     for (const f of this.prepRestore.prep(speed, this.reducer.gimbalMode)) await this.dlRequest(f, 1000, 'motion prep');
     this.motionToken += 1;
     const token = this.motionToken;
-    const started = this.now();
     const wire = attitude.wire;
     // Pocket 3 continuous native pitch: every target of the run goes beside the pitch at Start.
     const reference = attitude.nativePitchTenthDeg != null ? attitude.nativePitchTenthDeg / 10 : null;
-    const program = this.program;
-    const finalPoint = program.c ?? program.b!;
-    this.syncProgramState({ status: 'preparing', progress: 0, error: undefined });
+    const zoomDispatch = new ProgramZoomDispatch(this.state.zoom.max);
+    const sendZoom = (factor: number | null) => {
+      if (factor != null) void this.cameraSet(Commands.setZoom(factor), 'Zoom', { grace: 'zoom', urgent: false });
+    };
+    this.syncProgramState({ status: 'preparing', progress: 0, error: undefined, pass: 1 });
 
     await new Promise<void>((resolve) => {
       const motion = { token, timers: [] as Timer[], interval: null as ClockTimer | null, resolve };
       this.motion = motion;
+      const alive = () => this.motion?.token === token;
       const fail = (message: string) => {
-        if (this.motion?.token !== token) return;
+        if (!alive()) return;
         this.cancelMotion(message);
       };
       const livePose = () => {
@@ -2033,63 +2068,116 @@ export class NativeCameraSession implements CameraSession {
         if (!a || a.nativePitchTenthDeg == null || this.now() - a.at > MOTION_FEEDBACK_STALE_MS) return null;
         return { yawDeg: Waypoints.unwrapYaw(a.yawTenthDeg / 10), nativePitchDeg: a.nativePitchTenthDeg / 10 };
       };
-      const dispatch = (move: TimedMove | { yawDeg: number; nativePitchDeg: number; durationS: number }, scheduledAt: number | null) => {
-        if (this.motion?.token !== token) return false;
-        if (scheduledAt != null && this.now() - (started + scheduledAt * 1000) > MOTION_LATE_MS) {
-          fail('Motion Control stopped: a move left late');
-          return false;
-        }
-        const pose = livePose();
-        if (!pose) {
-          fail('Motion Control stopped: lost gimbal feedback');
-          return false;
-        }
-        const frame = moveFrame(move, wire, pose, reference);
-        if (!frame) {
-          fail('Motion Control stopped: a point is out of reach');
-          return false;
-        }
-        this.feed.lastGimbalThrowAt = this.now();
-        return this.gimbalSend(frame);
-      };
-      const at = (seconds: number, fn: () => void) => motion.timers.push(this.clock.setTimeout(fn, Math.max(0, started + seconds * 1000 - this.now())));
 
-      for (const move of plan.approach) at(move.at, () => dispatch(move, move.at));
-      at(plan.takeStart - 0.5, () => {
-        const pose = this.currentWaypoint();
-        if (!pose || !arrived(pose, program.a!)) fail('Motion Control stopped: the gimbal did not reach A');
-      });
-      at(plan.takeStart, () => {
-        if (this.motion?.token !== token) return;
-        this.syncProgramState({ status: 'running', progress: 0 });
-        motion.interval = this.clock.setInterval(() => {
-          if (this.motion?.token !== token) return;
-          const t = (this.now() - started) / 1000 - plan.takeStart;
-          this.patch((s) => ({ ...s, gimbal: { ...s.gimbal, program: { ...s.gimbal.program, progress: clamp(t / (plan.end - plan.takeStart), 0, 1) } } }));
-        }, 200);
-        if (plan.smooth) {
-          const curve = plan.smooth;
-          const stream = this.clock.setInterval(() => {
-            if (this.motion?.token !== token) return this.clock.clearInterval(stream);
-            const t = (this.now() - started) / 1000 - plan.takeStart;
-            if (t >= curve.duration - SMOOTH_INTERVAL_S * 2) {
-              this.clock.clearInterval(stream);
-              dispatch({ yawDeg: finalPoint.yawDeg, nativePitchDeg: finalPoint.nativePitchDeg ?? 0, durationS: 0.1 }, null);
-              return;
-            }
-            dispatch(smoothMoveAt(curve, t), null);
-          }, SMOOTH_INTERVAL_S * 1000);
-          motion.timers.push(stream as unknown as Timer);
+      /** One pass: its plan's times are relative to `started`. */
+      const runPass = (pass: number, passPlan: MovePlan, passProgram: GimbalProgram, started: number) => {
+        // Timers from the previous pass have all fired; drop them.
+        motion.timers.forEach((t) => {
+          this.clock.clearTimeout(t);
+          this.clock.clearInterval(t);
+        });
+        motion.timers = [];
+        if (motion.interval) this.clock.clearInterval(motion.interval);
+        motion.interval = null;
+        const finalPoint = passProgram.c ?? passProgram.b!;
+        const zoomPath = zooms ? GimbalZoomPath.of(passProgram) : null;
+        const dispatch = (move: TimedMove | { yawDeg: number; nativePitchDeg: number; durationS: number }, scheduledAt: number | null) => {
+          if (!alive()) return false;
+          if (scheduledAt != null && this.now() - (started + scheduledAt * 1000) > MOTION_LATE_MS) {
+            fail('Motion Control stopped: a move left late');
+            return false;
+          }
+          const pose = livePose();
+          if (!pose) {
+            fail('Motion Control stopped: lost gimbal feedback');
+            return false;
+          }
+          const frame = moveFrame(move, wire, pose, reference);
+          if (!frame) {
+            fail('Motion Control stopped: a point is out of reach');
+            return false;
+          }
+          this.feed.lastGimbalThrowAt = this.now();
+          return this.gimbalSend(frame);
+        };
+        const at = (seconds: number, fn: () => void) => motion.timers.push(this.clock.setTimeout(fn, Math.max(0, started + seconds * 1000 - this.now())));
+
+        if (passPlan.approach.length > 0) {
+          this.syncProgramState({ status: 'preparing', progress: 0, pass: pass + 1 });
+          // The lens goes to A's amount while the gimbal approaches A (outside the timed take).
+          if (zoomPath) {
+            zoomDispatch.reset();
+            sendZoom(zoomDispatch.target(passProgram.a!.zoom, this.now() / 1000));
+          }
+          for (const move of passPlan.approach) at(move.at, () => dispatch(move, move.at));
+          at(passPlan.takeStart - 0.5, () => {
+            const pose = this.currentWaypoint();
+            if (!pose || !arrived(pose, passProgram.a!)) fail('Motion Control stopped: the gimbal did not reach A');
+          });
         }
-      });
-      for (const move of plan.take) at(move.at, () => dispatch(move, move.at));
-      at(plan.end + 0.4, () => {
-        if (this.motion?.token !== token) return;
-        const pose = this.currentWaypoint();
-        const ok = pose != null && arrived(pose, finalPoint);
-        this.finishMotion(ok ? null : 'Motion Control finished off the last point');
-        this.syncProgramState({ status: 'done', progress: 1, error: ok ? undefined : 'The gimbal stopped short of the last point' });
-      });
+        at(passPlan.takeStart, () => {
+          if (!alive()) return;
+          this.syncProgramState({ status: 'running', progress: 0, pass: pass + 1 });
+          motion.interval = this.clock.setInterval(() => {
+            if (!alive()) return;
+            const t = (this.now() - started) / 1000 - passPlan.takeStart;
+            this.patch((s) => ({ ...s, gimbal: { ...s.gimbal, program: { ...s.gimbal.program, progress: clamp(t / (passPlan.end - passPlan.takeStart), 0, 1) } } }));
+          }, 200);
+          if (zoomPath) {
+            const lens = this.clock.setInterval(() => {
+              if (!alive()) return this.clock.clearInterval(lens);
+              const t = (this.now() - started) / 1000 - passPlan.takeStart;
+              if (t >= zoomPath.duration) return this.clock.clearInterval(lens);
+              sendZoom(zoomDispatch.target(zoomPath.position(t), this.now() / 1000));
+            }, PROGRAM_ZOOM_INTERVAL_S * 1000);
+            motion.timers.push(lens as unknown as Timer);
+          }
+          if (passPlan.smooth) {
+            const curve = passPlan.smooth;
+            const stream = this.clock.setInterval(() => {
+              if (!alive()) return this.clock.clearInterval(stream);
+              const t = (this.now() - started) / 1000 - passPlan.takeStart;
+              if (t >= curve.duration - SMOOTH_INTERVAL_S * 2) {
+                this.clock.clearInterval(stream);
+                dispatch({ yawDeg: finalPoint.yawDeg, nativePitchDeg: finalPoint.nativePitchDeg ?? 0, durationS: 0.1 }, null);
+                return;
+              }
+              dispatch(smoothMoveAt(curve, t), null);
+            }, SMOOTH_INTERVAL_S * 1000);
+            motion.timers.push(stream as unknown as Timer);
+          }
+        });
+        for (const move of passPlan.take) at(move.at, () => dispatch(move, move.at));
+        at(passPlan.end, () => {
+          if (!alive()) return;
+          // A late tick must not skip a saved zoom amount: the pass's end amount goes out as is.
+          if (zoomPath) {
+            zoomDispatch.reset();
+            sendZoom(zoomDispatch.target(zoomPath.end, this.now() / 1000));
+          }
+          if (!MotionLoops.continues(loop, pass + 1)) {
+            at(passPlan.end + 0.4, () => {
+              if (!alive()) return;
+              const pose = this.currentWaypoint();
+              const ok = pose != null && arrived(pose, finalPoint);
+              this.finishMotion(ok ? null : 'Motion Control finished off the last point');
+              this.syncProgramState({ status: 'done', progress: 1, error: ok ? undefined : 'The gimbal stopped short of the last point' });
+            });
+            return;
+          }
+          const next = pass + 1;
+          const nextProgram = MotionLoops.passProgram(program, loop, next);
+          const nextPlan = MotionLoops.needsPreparation(loop, next) ? planProgram(nextProgram, this.currentWaypoint()) : planContinuedPass(nextProgram);
+          if (typeof nextPlan === 'string') {
+            fail('Motion Control stopped: lost gimbal feedback');
+            return;
+          }
+          // Ping-pong reverses on the boundary itself: the next pass's clock starts at this end.
+          runPass(next, nextPlan, nextProgram, MotionLoops.needsPreparation(loop, next) ? this.now() : started + passPlan.end * 1000);
+        });
+      };
+
+      runPass(0, plan, program, this.now());
     });
   }
 

@@ -72,6 +72,8 @@ pub enum MoveOp {
     SetPoint(char, Sender<Result<Pose, String>>),
     ClearPoint(char),
     Configure(Option<[f64; 2]>, Option<f64>),
+    /// Loop mode, total passes and the zoom track.
+    Loop(Option<String>, Option<u32>, Option<bool>),
     Start,
     Stop,
     Pause,
@@ -410,6 +412,9 @@ fn run(
                     MoveOp::SetPoint(slot, answer) => reply(&answer, live.move_set_point(slot)),
                     MoveOp::ClearPoint(slot) => live.move_clear_point(slot),
                     MoveOp::Configure(legs, smoothness) => live.move_configure(legs, smoothness),
+                    MoveOp::Loop(mode, count, zoom_track) => {
+                        live.move_configure_loop(mode.as_deref(), count, zoom_track)
+                    }
                     MoveOp::Start => out.extend(live.move_start(at)),
                     MoveOp::Stop => out.extend(live.move_stop()),
                     MoveOp::Pause => out.extend(live.move_pause()),

@@ -14,13 +14,15 @@
  * `DesktopCameraSession` calls `withInput` on every state it publishes and `watchInput` once.
  */
 import { create } from 'zustand';
-import type { CameraState, MotionProgramState, MotionWaypoint, PicturePoint, PictureRect } from '../types';
+import type { CameraState, MotionLoopSetting, MotionProgramState, MotionWaypoint, PicturePoint, PictureRect } from '../types';
 import { invoke, isTauri, listen, type Unlisten } from './tauri';
 
 /** A pose as Rust reports it (display degrees, unwrapped pan). */
 export interface DesktopPose {
   yaw: number;
   pitch: number;
+  /** The zoom saved with a Motion Control point (absent on presets and older builds). */
+  zoom?: number | null;
 }
 
 interface Rect {
@@ -56,6 +58,10 @@ export interface DesktopInputView {
     error: string | null;
     readout: string;
     paused: boolean;
+    /** Motion Control loop and zoom track (absent on older builds). */
+    loop?: MotionLoopSetting;
+    pass?: number | null;
+    zoomTrack?: boolean;
   };
   presets: {
     slots: (DesktopPose | null)[];
@@ -99,7 +105,8 @@ export function desktopInput(): boolean {
   return isTauri();
 }
 
-const pose = (p: DesktopPose | null | undefined): MotionWaypoint | undefined => (p ? { yaw: p.yaw, pitch: p.pitch } : undefined);
+const pose = (p: DesktopPose | null | undefined): MotionWaypoint | undefined =>
+  p ? { yaw: p.yaw, pitch: p.pitch, ...(p.zoom != null ? { zoom: p.zoom } : {}) } : undefined;
 
 /** Folds Rust's live-control state into a `CameraState`. Unchanged slices keep identity. */
 export function withInput(state: CameraState): CameraState {
@@ -117,6 +124,9 @@ export function withInput(state: CameraState): CameraState {
       smoothness: p.smoothness,
       progress: p.progress,
       ...(p.error ? { error: p.error } : {}),
+      ...(p.loop ? { loop: p.loop } : {}),
+      ...(p.pass != null ? { pass: p.pass } : {}),
+      ...(p.zoomTrack != null ? { zoomTrack: p.zoomTrack } : {}),
     };
     next = {
       ...next,
@@ -290,8 +300,17 @@ export function movesClearPoint(slot: 'a' | 'b' | 'c') {
   quiet(invoke('moves_clear_point', { slot }));
 }
 
-export function movesConfigure(options: { legSeconds?: [number, number]; smoothness?: number }) {
-  quiet(invoke('moves_configure', { legSeconds: options.legSeconds ?? null, smoothness: options.smoothness ?? null }));
+export function movesConfigure(options: { legSeconds?: [number, number]; smoothness?: number; loop?: MotionLoopSetting; zoomTrack?: boolean }) {
+  quiet(
+    invoke('moves_configure', {
+      legSeconds: options.legSeconds ?? null,
+      smoothness: options.smoothness ?? null,
+      // `loopCount` 0 is "until Stop"; both are left alone when no loop is given.
+      loopMode: options.loop?.mode ?? null,
+      loopCount: options.loop ? (options.loop.count ?? 0) : null,
+      zoomTrack: options.zoomTrack ?? null,
+    }),
+  );
 }
 
 export function movesStart() {

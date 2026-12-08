@@ -920,6 +920,100 @@ fn leg_durations_snap_to_native_tenths() {
     assert_eq!(input.program().smoothness, 1.0);
 }
 
+fn zoomed(yaw_tenth: i16, seq: u32, zoom_hundredths: i32, color_mode: u8) -> Status {
+    Status {
+        zoom_hundredths: Some(zoom_hundredths),
+        color_mode: Some(color_mode),
+        ..pose(yaw_tenth, seq)
+    }
+}
+
+#[test]
+fn a_ping_pong_take_reverses_without_preparation_and_the_lens_follows_each_pass() {
+    let mut input = input();
+    input.set_model(Some(0x22));
+    input.set_status(zoomed(100, 1, 100, 0), 0.0);
+    input.move_set_point('a').unwrap();
+    input.set_status(zoomed(600, 2, 300, 0), 0.0);
+    input.move_set_point('b').unwrap();
+    input.move_configure(Some([1.0, 1.0]), None);
+    input.move_configure_loop(Some("pingpong"), Some(3), Some(true));
+    let view = input.view(0.0).program;
+    assert_eq!((view.loop_.mode, view.loop_.count), ("pingpong", Some(3)));
+    assert_eq!(view.b.and_then(|b| b.zoom), Some(3.0));
+
+    // The body stands at A and lands wherever it is sent.
+    let (mut yaw, mut zoom, mut seq) = (100i16, 100i32, 3u32);
+    input.set_status(zoomed(yaw, seq, zoom, 0), 0.0);
+    assert!(input.move_start(0.0).is_empty());
+    let (mut targets, mut zooms, mut readouts) = (Vec::new(), Vec::new(), Vec::new());
+    let mut t = 0.0;
+    while t < 15.0 {
+        seq += 1;
+        input.set_status(zoomed(yaw, seq, zoom, 0), t);
+        for command in input.tick(t) {
+            match command {
+                Command::GimbalTimedTarget { yaw_tenth, .. } => {
+                    targets.push(yaw_tenth);
+                    yaw = yaw_tenth as i16;
+                }
+                Command::ZoomFactor(factor) | Command::ZoomJump(factor) => {
+                    zooms.push(factor);
+                    zoom = (factor * 100.0).round() as i32;
+                }
+                _ => {}
+            }
+        }
+        let view = input.view(t).program;
+        if let Some(pass) = view.pass {
+            readouts.push((pass, view.readout));
+        }
+        t += 0.01;
+    }
+    assert_eq!(
+        targets,
+        [600, 100, 600],
+        "A→B, B→A, A→B with no approach between"
+    );
+    assert!(readouts
+        .iter()
+        .any(|(pass, text)| *pass == 2 && text.starts_with("MOVE · PASS 2/3 · B→A")));
+    assert_eq!(readouts.iter().map(|(pass, _)| *pass).max(), Some(3));
+    assert!(!input.move_running());
+    assert!(notices(&mut input).contains(&"MOVE · DONE".to_string()));
+    // The lens climbs to 3×, comes back to 1× and climbs again, ending exactly on 3×.
+    let peak = zooms.iter().position(|z| *z == 3.0).expect("B's zoom");
+    let low = zooms[peak..]
+        .iter()
+        .position(|z| *z == 1.0)
+        .expect("A's zoom");
+    assert!(zooms[peak + low..].contains(&3.0));
+    assert_eq!(zooms.last(), Some(&3.0));
+    assert!(
+        zooms.windows(2).all(|pair| pair[0] != pair[1]),
+        "distinct samples"
+    );
+}
+
+#[test]
+fn a_zooming_take_is_refused_in_d_log2_but_a_level_one_is_not() {
+    let mut input = input();
+    input.set_model(Some(0x22));
+    input.set_status(zoomed(100, 1, 100, 0x41), 0.0);
+    input.move_set_point('a').unwrap();
+    input.set_status(zoomed(600, 2, 200, 0x41), 0.0);
+    input.move_set_point('b').unwrap();
+    assert!(input.move_start(0.0).is_empty());
+    assert!(!input.move_running());
+    assert_eq!(
+        notices(&mut input),
+        ["ZOOM MOVES ARE UNAVAILABLE IN D-LOG2"]
+    );
+    input.move_configure_loop(None, None, Some(false));
+    input.move_start(0.0);
+    assert!(input.move_running(), "the track off, the take runs");
+}
+
 // ── Presets and gestures ─────────────────────────────────────────────────────
 
 #[test]

@@ -22,6 +22,7 @@ use serde::Serialize;
 use crate::gesture::{Gesture, GestureAction, GestureMap};
 use crate::gimbal::{zoom_trigger_step, DriveSource, GimbalDrive, StickSend};
 use crate::hand::Control as HandControl;
+use crate::move_loop::{MoveExtras, ZoomDispatch, ZOOM_LOOK_AHEAD};
 use crate::moves::{
     can_send, MoveEngine, NativePitchWire, Program, Waypoint, MAX_DURATION, MIN_DURATION,
 };
@@ -58,6 +59,9 @@ pub struct Notice {
 pub struct Pose {
     pub yaw: f64,
     pub pitch: f64,
+    /// The zoom saved with a program point.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f64>,
 }
 
 impl From<Waypoint> for Pose {
@@ -65,8 +69,17 @@ impl From<Waypoint> for Pose {
         Self {
             yaw: point.yaw,
             pitch: point.pitch,
+            zoom: None,
         }
     }
+}
+
+/// The mobile `MotionLoopSetting`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct LoopView {
+    pub mode: &'static str,
+    /// Total passes; `None` until Stop.
+    pub count: Option<u32>,
 }
 
 /// The mobile `MotionProgramState`, plus the desktop's top-bar readout.
@@ -84,6 +97,12 @@ pub struct ProgramView {
     /// "MOVE · STARTING IN 2", "MOVE · A→B 1.2 / 4.0 s", …; empty when idle.
     pub readout: String,
     pub paused: bool,
+    #[serde(rename = "loop")]
+    pub loop_: LoopView,
+    /// The pass under way, from 1; absent when idle.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pass: Option<u32>,
+    pub zoom_track: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -148,6 +167,12 @@ pub struct LiveInput {
     move_countdown: Option<Countdown>,
     move_ticked_at: f64,
     move_reported: bool,
+    /// Loops and the zoom track ([`crate::move_loop`]), the pass under way (0-based),
+    /// the take clock the lens follows and its 20 Hz sampler.
+    move_extras: MoveExtras,
+    move_pass: u32,
+    move_zoom_clock: f64,
+    move_zoom: ZoomDispatch,
     attitude_seq: u32,
     attitude_at: f64,
     presets: Presets,
@@ -205,6 +230,10 @@ impl LiveInput {
             move_countdown: None,
             move_ticked_at: 0.0,
             move_reported: true,
+            move_extras: MoveExtras::default(),
+            move_pass: 0,
+            move_zoom_clock: 0.0,
+            move_zoom: ZoomDispatch::default(),
             attitude_seq: 0,
             attitude_at: f64::NEG_INFINITY,
             presets: Presets::default(),
@@ -808,22 +837,70 @@ impl LiveInput {
         if !live.is_reachable() {
             return Err("THE GIMBAL IS OUTSIDE ITS REACH");
         }
-        match slot.to_ascii_lowercase() {
-            'a' => self.program.a = Some(live),
-            'b' => self.program.b = Some(live),
-            'c' => self.program.c = Some(live),
+        let index = match slot.to_ascii_lowercase() {
+            'a' => {
+                self.program.a = Some(live);
+                0
+            }
+            'b' => {
+                self.program.b = Some(live);
+                1
+            }
+            'c' => {
+                self.program.c = Some(live);
+                2
+            }
             _ => return Err("NO SUCH POINT"),
-        }
+        };
+        // The point keeps the zoom it was set at, when the body reports one.
+        self.move_extras.zooms[index] = self.live_zoom();
         Ok(live)
     }
 
     pub fn move_clear_point(&mut self, slot: char) {
-        match slot.to_ascii_lowercase() {
-            'a' => self.program.a = None,
-            'b' => self.program.b = None,
-            'c' => self.program.c = None,
-            _ => {}
-        }
+        let index = match slot.to_ascii_lowercase() {
+            'a' => {
+                self.program.a = None;
+                0
+            }
+            'b' => {
+                self.program.b = None;
+                1
+            }
+            'c' => {
+                self.program.c = None;
+                2
+            }
+            _ => return,
+        };
+        self.move_extras.zooms[index] = None;
+    }
+
+    /// The body's reported zoom, `None` before its first report.
+    fn live_zoom(&self) -> Option<f64> {
+        self.status
+            .zoom_hundredths
+            .map(|hundredths| (f64::from(hundredths) / 100.0).clamp(1.0, LENS_MAX_FACTOR))
+    }
+
+    /// The longest zoom of the current format.
+    fn zoom_maximum(&self) -> f64 {
+        self.zoom_stops().last().copied().unwrap_or(LENS_MAX_FACTOR)
+    }
+
+    /// Loop mode (`off`, `pingpong`, `repeat`), total passes (0 or 1: until Stop) and
+    /// whether the lens follows the points' saved zooms.
+    pub fn move_configure_loop(
+        &mut self,
+        mode: Option<&str>,
+        count: Option<u32>,
+        zoom_track: Option<bool>,
+    ) {
+        self.move_extras.configure(mode, count, zoom_track);
+    }
+
+    pub fn move_extras(&self) -> &MoveExtras {
+        &self.move_extras
     }
 
     /// Leg durations (snapped to the native tenths the engine requires, 0.5…120 s) and
@@ -860,6 +937,15 @@ impl LiveInput {
             self.notice("NO GIMBAL ATTITUDE YET", "warning");
             return Vec::new();
         }
+        if let Some(reason) = self.move_extras.zoom_failure(
+            &self.program,
+            self.status.color_mode,
+            self.zoom_maximum(),
+            self.live_zoom(),
+        ) {
+            self.notice(reason, "warning");
+            return Vec::new();
+        }
         let mut out = self.move_stop();
         self.move_countdown = Some(Countdown::start(now, MOVE_COUNTDOWN_SECONDS));
         out.extend(self.rest(now));
@@ -879,6 +965,7 @@ impl LiveInput {
         }
         // An operator stop is not a failure: the program goes back to idle.
         self.engine = None;
+        self.move_pass = 0;
         out
     }
 
@@ -925,11 +1012,13 @@ impl LiveInput {
                 return out;
             };
             let wire = NativePitchWire::from_status(&self.status);
+            self.move_pass = 0;
             match MoveEngine::start_on(&self.program, live, wire) {
                 Ok(engine) => {
                     self.engine = Some(engine);
                     self.move_ticked_at = now;
                     self.move_reported = false;
+                    out.extend(self.move_pass_begin(now));
                 }
                 Err(reason) => {
                     self.notice(reason, "warning");
@@ -959,6 +1048,7 @@ impl LiveInput {
         let live = Waypoint::from_status(&self.status);
         let age = (now - self.attitude_at).max(0.0);
         // The 40 ms late rule is the engine's; this thread ticks at 100 Hz to keep it.
+        let was_taking = engine.is_taking();
         let output = engine.tick(dt.min(0.12), live, age);
         if let Some((target, duration)) = output.target {
             out.push(target.timed_target_on(duration, engine.wire()));
@@ -966,7 +1056,115 @@ impl LiveInput {
         if output.stop {
             out.push(Command::GimbalTimedStop);
         }
+        let taking = engine.is_taking();
+        let finished = output.finished && engine.failure().is_none();
+        if was_taking {
+            self.move_zoom_clock += dt.min(0.12);
+        }
+        out.extend(self.move_zoom_tick(taking, finished, now));
+        if finished && self.move_extras.continues(self.move_pass + 1) {
+            out.extend(self.move_next_pass(now));
+        }
         out
+    }
+
+    fn program_pose(&self, point: Option<Waypoint>, index: usize) -> Option<Pose> {
+        point.map(|point| Pose {
+            zoom: self.move_extras.zooms[index],
+            ..Pose::from(point)
+        })
+    }
+
+    /// The engine's readout with the pass while a looped take runs:
+    /// `MOVE · PASS 2/3 · B→A 1.2 / 4.0 s`.
+    fn move_readout(&self, readout: String) -> String {
+        let running = self.engine.as_ref().is_some_and(MoveEngine::is_running);
+        if !running || self.move_extras.mode == crate::move_loop::LoopMode::Off {
+            return readout;
+        }
+        let total = self
+            .move_extras
+            .count
+            .map_or_else(|| "∞".to_string(), |count| count.to_string());
+        let rest = readout.strip_prefix("MOVE · ").unwrap_or(&readout);
+        format!("MOVE · PASS {}/{total} · {rest}", self.move_pass + 1)
+    }
+
+    /// A pass's start: the engine learns whether another pass follows and, when the
+    /// pass prepares (the first, or every repeat), the lens jumps to A's zoom.
+    fn move_pass_begin(&mut self, now: f64) -> Vec<Command> {
+        let pass = self.move_pass;
+        let continues = self.move_extras.continues(pass + 1);
+        let Some(engine) = self.engine.as_mut() else {
+            return Vec::new();
+        };
+        engine.set_continues(continues);
+        if self.move_extras.is_reverse(pass) {
+            engine.set_reversed_labels();
+        }
+        self.move_zoom_clock = 0.0;
+        self.move_zoom.reset();
+        if !self.move_extras.needs_preparation(pass) {
+            return Vec::new();
+        }
+        match self.move_extras.zoom_path(&self.program, pass) {
+            Some(path) => self.zoom_write(ZoomWrite::Jump(path.start()), now),
+            None => Vec::new(),
+        }
+    }
+
+    /// The next looped pass: a repeat prepares again from the live pose; a ping-pong pass
+    /// reverses at once from where the last one ended, beside the same native reference.
+    fn move_next_pass(&mut self, now: f64) -> Vec<Command> {
+        let Some(live) = self.live_pose() else {
+            self.notice("NO GIMBAL ATTITUDE YET", "warning");
+            return Vec::new();
+        };
+        let Some(previous) = self.engine.as_ref() else {
+            return Vec::new();
+        };
+        let (wire, reference) = (previous.wire(), previous.reference());
+        let pass = self.move_pass + 1;
+        let program = self.move_extras.pass_program(&self.program, pass);
+        let engine = if self.move_extras.needs_preparation(pass) {
+            MoveEngine::start_on(&program, live, wire)
+        } else {
+            MoveEngine::continue_on(&program, live, wire, reference)
+        };
+        match engine {
+            Ok(engine) => {
+                self.engine = Some(engine);
+                self.move_pass = pass;
+                self.move_reported = false;
+                self.move_pass_begin(now)
+            }
+            Err(reason) => {
+                self.notice(format!("MOVE STOPPED · {reason}"), "warning");
+                self.move_reported = true;
+                Vec::new()
+            }
+        }
+    }
+
+    /// The zoom track: the lens on the take clock while the take runs, and the pass's
+    /// exact end amount when it finishes.
+    fn move_zoom_tick(&mut self, taking: bool, finished: bool, now: f64) -> Vec<Command> {
+        if !taking && !finished {
+            return Vec::new();
+        }
+        let Some(path) = self.move_extras.zoom_path(&self.program, self.move_pass) else {
+            return Vec::new();
+        };
+        if finished {
+            self.move_zoom.reset();
+            return self.zoom_write(ZoomWrite::Slider(path.end()), now);
+        }
+        let factor = path.position(self.move_zoom_clock, ZOOM_LOOK_AHEAD);
+        let maximum = self.zoom_maximum();
+        match self.move_zoom.target(factor, now, maximum) {
+            Some(factor) => self.zoom_write(ZoomWrite::Slider(factor), now),
+            None => Vec::new(),
+        }
     }
 
     // ── Gimbal presets (Q2) ───────────────────────────────────────────────────
@@ -1364,15 +1562,21 @@ impl LiveInput {
             locked_all_axes: self.locked,
             program: ProgramView {
                 status,
-                a: self.program.a.map(Pose::from),
-                b: self.program.b.map(Pose::from),
-                c: self.program.c.map(Pose::from),
+                a: self.program_pose(self.program.a, 0),
+                b: self.program_pose(self.program.b, 1),
+                c: self.program_pose(self.program.c, 2),
                 leg_seconds: [self.program.duration_ab, self.program.duration_bc],
                 smoothness: self.program.smoothness,
                 progress,
                 error,
-                readout,
+                readout: self.move_readout(readout),
                 paused,
+                loop_: LoopView {
+                    mode: self.move_extras.mode.name(),
+                    count: self.move_extras.count,
+                },
+                pass: (status != "idle").then_some(self.move_pass + 1),
+                zoom_track: self.move_extras.zoom_track,
             },
             presets: PresetsView {
                 slots,

@@ -1,3 +1,4 @@
+import { MotionLoops } from '@/core/gimbal/loop';
 import { WorldLevelTargets } from '@/core/gimbal/worldLevel';
 import { initialCameraState, modelDisplayName } from '../defaults';
 import type {
@@ -64,6 +65,7 @@ export class DemoCameraSession implements CameraSession {
   private timers: ReturnType<typeof setInterval>[] = [];
   private driveVector = { x: 0, y: 0 };
   private zoomRate = 0;
+  private motionToken = 0;
   private mediaItems: CameraMediaItem[] = demoMediaItems();
   private lastTarget: DiscoveredCamera | SavedCamera | null = null;
   /** When the current take began: a DJI file is named (and dated) after its start. */
@@ -394,44 +396,72 @@ export class DemoCameraSession implements CameraSession {
         this.notice('Set A and B first', 'warning');
         return;
       }
-      const legs = [p.a, p.b, ...(p.c ? [p.c] : [])];
-      this.set((s) => ({ ...s, gimbal: { ...s.gimbal, program: { ...s.gimbal.program, status: 'preparing', progress: 0 } } }));
-      await this.delay(500);
-      const total = p.legSeconds[0] + (p.c ? p.legSeconds[1] : 0);
-      const start = Date.now();
-      this.set((s) => ({ ...s, gimbal: { ...s.gimbal, program: { ...s.gimbal.program, status: 'running' } } }));
-      await new Promise<void>((resolve) => {
-        const id = setInterval(() => {
-          if (this.state.gimbal.program.status !== 'running') {
-            clearInterval(id);
-            resolve();
-            return;
-          }
-          const elapsed = (Date.now() - start) / 1000;
-          const progress = clamp(elapsed / total, 0, 1);
-          const legIndex = !p.c || elapsed < p.legSeconds[0] ? 0 : 1;
-          const legT = legIndex === 0 ? clamp(elapsed / p.legSeconds[0], 0, 1) : clamp((elapsed - p.legSeconds[0]) / p.legSeconds[1], 0, 1);
-          const from = legs[legIndex];
-          const to = legs[legIndex + 1];
+      // Loops and the zoom track follow `src/core/gimbal/loop.ts`: ping-pong reverses at once,
+      // repeat goes back to A through the preparation; the zoom follows the saved amounts.
+      const loop = MotionLoops.normalized(p.loop);
+      const zoomTrack = p.zoomTrack !== false;
+      const token = ++this.motionToken;
+      const alive = () => token === this.motionToken;
+      const program = (patch: Partial<CameraState['gimbal']['program']>) =>
+        this.set((s) => ({ ...s, gimbal: { ...s.gimbal, program: { ...s.gimbal.program, ...patch } } }));
+      const forward = [p.a, p.b, ...(p.c ? [p.c] : [])];
+      const seconds = p.c ? p.legSeconds : [p.legSeconds[0]];
+      for (let pass = 0; ; pass++) {
+        const reverse = MotionLoops.isReverse(loop, pass);
+        const pts = reverse ? [...forward].reverse() : forward;
+        const legs = reverse ? [...seconds].reverse() : seconds;
+        if (MotionLoops.needsPreparation(loop, pass)) {
+          program({ status: 'preparing', progress: 0, pass: pass + 1 });
+          await this.delay(500);
+          if (!alive()) return;
+          const a = pts[0];
           this.set((s) => ({
             ...s,
-            gimbal: {
-              ...s.gimbal,
-              yaw: from.yaw + (to.yaw - from.yaw) * legT,
-              pitch: from.pitch + (to.pitch - from.pitch) * legT,
-              program: { ...s.gimbal.program, progress },
-            },
+            gimbal: { ...s.gimbal, yaw: a.yaw, pitch: a.pitch },
+            zoom: zoomTrack && a.zoom != null ? { ...s.zoom, factor: clamp(a.zoom, s.zoom.min, s.zoom.max) } : s.zoom,
           }));
-          if (progress >= 1) {
-            clearInterval(id);
-            this.set((s) => ({ ...s, gimbal: { ...s.gimbal, program: { ...s.gimbal.program, status: 'done', progress: 1 } } }));
-            resolve();
-          }
-        }, 50);
-      });
+        }
+        program({ status: 'running', progress: 0, pass: pass + 1 });
+        const total = legs.reduce((x, y) => x + y, 0);
+        const start = Date.now();
+        const finished = await new Promise<boolean>((resolve) => {
+          const id = setInterval(() => {
+            if (!alive()) {
+              clearInterval(id);
+              resolve(false);
+              return;
+            }
+            const elapsed = (Date.now() - start) / 1000;
+            const progress = clamp(elapsed / total, 0, 1);
+            const legIndex = legs.length === 1 || elapsed < legs[0] ? 0 : 1;
+            const legT = legIndex === 0 ? clamp(elapsed / legs[0], 0, 1) : clamp((elapsed - legs[0]) / legs[1], 0, 1);
+            const from = pts[legIndex];
+            const to = pts[legIndex + 1];
+            const zoom = zoomTrack && from.zoom != null && to.zoom != null ? from.zoom + (to.zoom - from.zoom) * legT : null;
+            this.set((s) => ({
+              ...s,
+              gimbal: {
+                ...s.gimbal,
+                yaw: from.yaw + (to.yaw - from.yaw) * legT,
+                pitch: from.pitch + (to.pitch - from.pitch) * legT,
+                program: { ...s.gimbal.program, progress },
+              },
+              zoom: zoom != null ? { ...s.zoom, factor: clamp(zoom, s.zoom.min, s.zoom.max) } : s.zoom,
+            }));
+            if (progress >= 1) {
+              clearInterval(id);
+              resolve(true);
+            }
+          }, 50);
+        });
+        if (!finished || !alive()) return;
+        if (!MotionLoops.continues(loop, pass + 1)) break;
+      }
+      program({ status: 'done', progress: 1 });
     },
     stopProgram: () => {
-      this.set((s) => ({ ...s, gimbal: { ...s.gimbal, program: { ...s.gimbal.program, status: 'idle', progress: 0 } } }));
+      this.motionToken++;
+      this.set((s) => ({ ...s, gimbal: { ...s.gimbal, program: { ...s.gimbal.program, status: 'idle', progress: 0, pass: undefined } } }));
     },
     level: async () => {
       // World level: the nearest of horizon / straight down / straight up, as on a camera.

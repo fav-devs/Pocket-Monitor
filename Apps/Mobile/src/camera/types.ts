@@ -254,6 +254,19 @@ export interface MotionProgramState {
   /** 0..1 while running. */
   progress: number;
   error?: string;
+  /** Optional (additive). Loop setting: off, ping-pong or repeat, and the pass count (null = until Stop). */
+  loop?: MotionLoopSetting;
+  /** Optional (additive). 1-based pass while a looping take runs. */
+  pass?: number;
+  /** Optional (additive). The lens follows the saved zoom amounts linearly across the move. Default on. */
+  zoomTrack?: boolean;
+}
+
+/** Additive. How a Motion Control program repeats (`src/core/gimbal/loop.ts`). */
+export interface MotionLoopSetting {
+  mode: 'off' | 'pingpong' | 'repeat';
+  /** Total passes, including the first; null runs until Stop. */
+  count: number | null;
 }
 
 export interface TrackingState {

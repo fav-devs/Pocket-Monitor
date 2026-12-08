@@ -101,10 +101,24 @@ pub fn moves_clear_point(slot: String) {
     }
 }
 
-/// Leg durations `[A→B, B→C]` and the smoothness at B.
+/// Leg durations `[A→B, B→C]`, the smoothness at B, the loop (`off`, `pingpong`,
+/// `repeat`; total passes, 0 until Stop) and the zoom track.
 #[tauri::command]
-pub fn moves_configure(leg_seconds: Option<[f64; 2]>, smoothness: Option<f64>) {
-    post(InputMsg::Move(MoveOp::Configure(leg_seconds, smoothness)));
+pub fn moves_configure(
+    leg_seconds: Option<[f64; 2]>,
+    smoothness: Option<f64>,
+    loop_mode: Option<String>,
+    loop_count: Option<u32>,
+    zoom_track: Option<bool>,
+) {
+    if leg_seconds.is_some() || smoothness.is_some() {
+        post(InputMsg::Move(MoveOp::Configure(leg_seconds, smoothness)));
+    }
+    if loop_mode.is_some() || zoom_track.is_some() {
+        post(InputMsg::Move(MoveOp::Loop(
+            loop_mode, loop_count, zoom_track,
+        )));
+    }
 }
 
 /// **Start**: 3-2-1, then the approach, the hold and the timed legs.

@@ -8,6 +8,7 @@ import type {
   FocusMode,
   GimbalMode,
   GimbalSpeed,
+  MotionLoopSetting,
   MotionWaypoint,
   PicturePoint,
   PictureRect,
@@ -65,7 +66,8 @@ export interface GimbalController {
   /** Motion Control: capture the current pose as a waypoint. */
   captureWaypoint(slot: 'a' | 'b' | 'c'): Promise<MotionWaypoint>;
   clearWaypoint(slot: 'a' | 'b' | 'c'): void;
-  configureProgram(options: { legSeconds?: [number, number]; smoothness?: number }): void;
+  /** `loop` and `zoomTrack` are optional (additive). */
+  configureProgram(options: { legSeconds?: [number, number]; smoothness?: number; loop?: MotionLoopSetting; zoomTrack?: boolean }): void;
   runProgram(): Promise<void>;
   stopProgram(): void;
   /** Double-tap level. */

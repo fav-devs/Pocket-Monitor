@@ -10,6 +10,9 @@
  *
  * Playback (`GimbalMoveEngine`) is not ported to src/core, so this is a reduced engine: no
  * exact-B delay fit, no pause/resume. The session verifies arrival at A and at the end only.
+ * Loops (`src/core/gimbal/loop.ts`): a ping-pong pass is `planContinuedPass` of the reversed
+ * program, started at the previous pass's end; a repeat pass is a fresh `planProgram` from the
+ * live pose (approach + hold).
  */
 import { Commands } from '@/core/commands/commands';
 import type { DumlFrame } from '@/core/duml/frame';
@@ -110,6 +113,19 @@ export function planProgram(program: GimbalProgram, pose: GimbalWaypoint | null)
   const take = exactLegMoves(program.a, program.b, program.durationAB, takeStart);
   if (program.c) take.push(...exactLegMoves(program.b, program.c, program.durationBC, takeStart + program.durationAB));
   return { approach, takeStart, take, end: takeStart + Programs.duration(program), smooth: null };
+}
+
+/**
+ * A looping pass that continues from the last one's end (ping-pong): no approach and no hold, the
+ * take starts at once (OpenPocketCine #387: no programmed dwell at a turnaround).
+ */
+export function planContinuedPass(program: GimbalProgram): MovePlan | PlanError {
+  if (!Programs.canRun(program) || !program.a || !program.b) return 'incomplete';
+  const smooth = GimbalProgramCurve.make(program);
+  if (smooth) return { approach: [], takeStart: 0, take: [], end: smooth.duration, smooth };
+  const take = exactLegMoves(program.a, program.b, program.durationAB, 0);
+  if (program.c) take.push(...exactLegMoves(program.b, program.c, program.durationBC, program.durationAB));
+  return { approach: [], takeStart: 0, take, end: Programs.duration(program), smooth: null };
 }
 
 /** The streamed look-ahead target `t` seconds into a smoothed take. */

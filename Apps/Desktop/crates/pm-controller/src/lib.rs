@@ -45,6 +45,7 @@ pub mod launch;
 pub mod library;
 pub mod link;
 pub mod luts;
+pub mod move_loop;
 pub mod moves;
 pub mod pad;
 pub mod phone;

@@ -5,8 +5,9 @@ import { useCamera, useCameraSession, type MotionWaypoint } from '@/camera';
 import { Icon } from '@/components/icon';
 import { Squircle } from '@/components/squircle';
 import { fonts, radius, spacing, type ThemeColors, useTheme, useThemedStyles } from '@/constants/theme';
-import { FieldLabel, ModeBar, StepperRow } from '../capture/controls';
-import { angleLabel } from '../format';
+import { LOOP_COUNT_CHOICES, LOOP_MODES, MotionLoops } from '@/core/gimbal/loop';
+import { ChoiceChips, FieldLabel, ModeBar, StepperRow, ToggleRow } from '../capture/controls';
+import { angleLabel, zoomLabel } from '../format';
 import { haptics } from '../haptics';
 import type { Rect } from '../layout/fieldMonitorLayout';
 import { useLiveUi } from '../liveUiStore';
@@ -21,7 +22,33 @@ const LEG_STEP = 0.5;
 const LEG_MAX = 60;
 
 function pointLabel(p?: MotionWaypoint) {
-  return p ? `Pan ${angleLabel(p.yaw)} · Tilt ${angleLabel(p.pitch)}` : 'Not set';
+  if (!p) return 'Not set';
+  const zoom = p.zoom != null ? ` · ${zoomLabel(p.zoom)}` : '';
+  return `Pan ${angleLabel(p.yaw)} · Tilt ${angleLabel(p.pitch)}${zoom}`;
+}
+
+const LOOP_TABS = ['Off', 'Ping-pong', 'Repeat'];
+/** The pass counts as chips; `0` stands for "until Stop". */
+const COUNT_CHIPS = LOOP_COUNT_CHOICES.map((c) => c ?? 0);
+
+/** "Pass 2 / 3" while a looping take runs; nothing for a single pass. */
+function passLabel(p: { pass?: number; loop?: { mode: string; count: number | null } }) {
+  if (!p.pass || !p.loop || p.loop.mode === 'off') return '';
+  return p.loop.count == null ? `Pass ${p.pass}` : `Pass ${p.pass} / ${p.loop.count}`;
+}
+
+/** "1x → 3x → 2x": the amounts the zoom track visits. */
+function zoomPath(p: { a?: MotionWaypoint; b?: MotionWaypoint; c?: MotionWaypoint }) {
+  return [p.a, p.b, p.c]
+    .filter((w): w is MotionWaypoint => !!w && w.zoom != null)
+    .map((w) => zoomLabel(w.zoom!))
+    .join(' → ');
+}
+
+/** Saved zoom amounts differ, so the zoom track has something to follow. */
+function zoomsDiffer(p: { a?: MotionWaypoint; b?: MotionWaypoint; c?: MotionWaypoint }) {
+  const z = [p.a, p.b, p.c].filter((w): w is MotionWaypoint => !!w && w.zoom != null).map((w) => Math.round(w.zoom! * 10));
+  return z.some((v) => v !== z[0]);
 }
 
 function useProgram() {
@@ -113,11 +140,14 @@ function Progress() {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
   const p = useProgram();
+  const pass = passLabel(p);
   const label =
     p.status === 'preparing'
-      ? 'Moving to A…'
+      ? pass
+        ? `${pass} · Moving to A…`
+        : 'Moving to A…'
       : p.status === 'running'
-        ? `Running ${Math.round(p.progress * 100)}%`
+        ? `${pass ? `${pass} · ` : ''}Running ${Math.round(p.progress * 100)}%`
         : p.status === 'done'
           ? 'Take complete'
           : p.status === 'failed'
@@ -142,6 +172,8 @@ export function MotionControlEditor() {
   const p = useProgram();
   const busy = running(p.status);
   const smoothIndex = SMOOTHNESS.reduce((b, v, i) => (Math.abs(v - p.smoothness) < Math.abs(SMOOTHNESS[b] - p.smoothness) ? i : b), 0);
+  const loop = MotionLoops.normalized(p.loop);
+  const zoomTrack = p.zoomTrack !== false;
   return (
     <View style={styles.stack}>
       <View style={styles.waypoints}>
@@ -185,6 +217,32 @@ export function MotionControlEditor() {
           onSelect={(i) => gimbal.configureProgram({ smoothness: SMOOTHNESS[i] })}
         />
       </View>
+      <View style={styles.group}>
+        <FieldLabel>Loop{loop.mode !== 'off' ? ` · ${MotionLoops.countLabel(loop.count)}` : ''}</FieldLabel>
+        <ModeBar
+          accessibilityLabel="Loop"
+          tabs={LOOP_TABS}
+          disabled={busy}
+          selected={LOOP_MODES.indexOf(loop.mode)}
+          onSelect={(i) => gimbal.configureProgram({ loop: { mode: LOOP_MODES[i], count: loop.count } })}
+        />
+        {loop.mode !== 'off' ? (
+          <ChoiceChips
+            options={COUNT_CHIPS}
+            value={loop.count ?? 0}
+            label={(c) => MotionLoops.countLabel(c === 0 ? null : c)}
+            disabled={busy}
+            onSelect={(c) => gimbal.configureProgram({ loop: { mode: loop.mode, count: c === 0 ? null : c } })}
+          />
+        ) : null}
+      </View>
+      <ToggleRow
+        title="Zoom track"
+        detail={zoomTrack && zoomsDiffer(p) ? zoomPath(p) : undefined}
+        value={zoomTrack}
+        disabled={busy}
+        onChange={(v) => gimbal.configureProgram({ zoomTrack: v })}
+      />
       <Progress />
       <RunButton />
       <GimbalPresets disabled={busy} />
@@ -201,6 +259,7 @@ export function MotionRunPill() {
   return (
     <View style={styles.pill}>
       <Text style={styles.pillText}>{['a', 'b', 'c'].filter((k) => p[k as Slot]).map((k) => k.toUpperCase()).join(' → ') || 'Motion'}</Text>
+      {running(p.status) && p.pass && p.loop && p.loop.mode !== 'off' ? <Text style={styles.pillText}>{passLabel(p).replace('Pass ', '#')}</Text> : null}
       {running(p.status) ? <Text style={[styles.pillText, { color: colors.accent }]}>{Math.round(p.progress * 100)}%</Text> : null}
       <RunButton compact />
       <Pressable

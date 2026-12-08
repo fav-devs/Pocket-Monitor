@@ -131,7 +131,7 @@ describe('desktop live controls', () => {
     expect(tauri.named('record_countdown')).toHaveLength(1);
     expect(tauri.named('gimbal_lock_all')[0].args).toEqual({ on: true });
     expect(point).toEqual({ yaw: 12.5, pitch: -3 });
-    expect(tauri.named('moves_configure')[0].args).toEqual({ legSeconds: [3, 4], smoothness: null });
+    expect(tauri.named('moves_configure')[0].args).toEqual({ legSeconds: [3, 4], smoothness: null, loopMode: null, loopCount: null, zoomTrack: null });
     expect(tauri.named('moves_start')).toHaveLength(1);
     expect(tauri.named('moves_stop')).toHaveLength(1);
     session.dispose();

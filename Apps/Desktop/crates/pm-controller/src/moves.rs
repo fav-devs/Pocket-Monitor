@@ -455,6 +455,10 @@ pub struct MoveEngine {
     /// target of the take is sent beside.
     wire: NativePitchWire,
     reference: f64,
+    /// A looped pass that continues without preparation: the first tick starts the take.
+    pending_run: bool,
+    /// Another looped pass follows: the take ends at its timed end, without the check.
+    continues: bool,
 }
 
 impl MoveEngine {
@@ -539,7 +543,53 @@ impl MoveEngine {
             paused_at: 0.0,
             wire,
             reference: live.native_pitch,
+            pending_run: false,
+            continues: false,
         })
+    }
+
+    /// A looped pass that continues the previous one ([`crate::move_loop`]): no approach
+    /// and no hold, the take starts on the first tick, and targets stay beside the
+    /// previous pass's `reference`.
+    pub fn continue_on(
+        program: &Program,
+        live: Waypoint,
+        wire: NativePitchWire,
+        reference: f64,
+    ) -> Result<Self, String> {
+        let mut engine = Self::start_on(program, live, wire)?;
+        engine.phase = Phase::Run;
+        engine.pending_command = false;
+        engine.pending_run = true;
+        engine.reference = reference;
+        Ok(engine)
+    }
+
+    /// Another pass follows: end at the timed end, as `finished`, without the check.
+    pub fn set_continues(&mut self, continues: bool) {
+        self.continues = continues;
+    }
+
+    /// Names the legs of a reversed pass: C→B, B→A (or B→A).
+    pub fn set_reversed_labels(&mut self) {
+        let labels: &[&'static str] = if self.legs.len() == 2 {
+            &["C→B", "B→A"]
+        } else {
+            &["B→A"]
+        };
+        for (leg, label) in self.legs.iter_mut().zip(labels) {
+            leg.label = label;
+        }
+    }
+
+    /// The native pitch at Start the take's targets go beside.
+    pub fn reference(&self) -> f64 {
+        self.reference
+    }
+
+    /// Whether the timed take is under way (not preparing, paused or checking).
+    pub fn is_taking(&self) -> bool {
+        self.phase == Phase::Run && !self.pending_run
     }
 
     /// The native pitch convention the take's targets are in; the shell encodes them
@@ -736,6 +786,10 @@ impl MoveEngine {
                 Err(reason) => self.stop(&reason),
             };
         }
+        if self.pending_run {
+            self.pending_run = false;
+            return self.begin_run(&live);
+        }
         self.elapsed += dt;
         let a = self.legs[0].from;
         match self.phase.clone() {
@@ -763,13 +817,7 @@ impl MoveEngine {
                 if self.elapsed + 1e-9 < HOLD_SECONDS {
                     return Output::default();
                 }
-                self.phase = Phase::Run;
-                self.elapsed = 0.0;
-                if self.curve.is_some() {
-                    self.next_curve_at = 0.0;
-                    return self.tick_curve(&live);
-                }
-                self.start_leg(&live)
+                self.begin_run(&live)
             }
             Phase::Run if self.curve.is_some() => self.tick_curve(&live),
             Phase::Run => {
@@ -791,9 +839,7 @@ impl MoveEngine {
                     self.elapsed = 0.0;
                     return self.start_leg(&live);
                 }
-                self.phase = Phase::Verify;
-                self.elapsed = 0.0;
-                Output::default()
+                self.end_run()
             }
             Phase::Verify => {
                 if self.elapsed < 0.3 {
@@ -824,9 +870,7 @@ impl MoveEngine {
         if self.elapsed >= total {
             // The check is against C, the last leg's end, which the curve promises.
             self.index = self.legs.len() - 1;
-            self.phase = Phase::Verify;
-            self.elapsed = 0.0;
-            return Output::default();
+            return self.end_run();
         }
         if self.elapsed + 1e-9 < self.next_curve_at {
             return Output::default();
@@ -854,6 +898,31 @@ impl MoveEngine {
             Ok(output) => output,
             Err(reason) => self.stop(&reason),
         }
+    }
+
+    fn begin_run(&mut self, live: &Waypoint) -> Output {
+        self.phase = Phase::Run;
+        self.elapsed = 0.0;
+        if self.curve.is_some() {
+            self.next_curve_at = 0.0;
+            return self.tick_curve(live);
+        }
+        self.start_leg(live)
+    }
+
+    /// The timed end: the final check, or straight to done when another pass follows.
+    fn end_run(&mut self) -> Output {
+        self.elapsed = 0.0;
+        if self.continues {
+            self.phase = Phase::Done;
+            return Output {
+                target: None,
+                stop: false,
+                finished: true,
+            };
+        }
+        self.phase = Phase::Verify;
+        Output::default()
     }
 
     fn start_leg(&mut self, live: &Waypoint) -> Output {
@@ -1069,6 +1138,42 @@ mod tests {
         assert_eq!(sent[1], (b, 4.0));
         assert_eq!(engine.readout(), "MOVE · DONE");
         assert!(!engine.is_running());
+    }
+
+    #[test]
+    fn a_continued_pass_starts_at_once_and_a_continuing_take_skips_the_check() {
+        // Ping-pong (`crate::move_loop`): the reverse starts on the first tick from where
+        // the forward ended, with no approach, no hold and no final check in between.
+        let (a, b) = (at(10.0, 0.0), at(50.0, 10.0));
+        let forward = program(a, b, None, 1.0);
+        let mut engine = MoveEngine::start(&forward, a).unwrap();
+        engine.set_continues(true);
+        let mut live = a;
+        let mut ticks = 0;
+        while engine.is_running() {
+            let out = engine.tick(0.04, Some(live), 0.05);
+            if let Some((target, _)) = out.target {
+                live = target;
+            }
+            ticks += 1;
+        }
+        assert_eq!(engine.stage(), "done");
+        // 2 s hold, 1 s leg, then done on the same tick: no 0.3 s check.
+        assert!(ticks <= 77, "ticks: {ticks}");
+
+        let reverse = crate::move_loop::reversed(&forward);
+        let mut engine =
+            MoveEngine::continue_on(&reverse, b, NativePitchWire::Wrapped, 3.0).unwrap();
+        engine.set_reversed_labels();
+        assert_eq!(engine.reference(), 3.0);
+        assert!(!engine.is_taking());
+        let out = engine.tick(0.04, Some(b), 0.05);
+        assert!(engine.is_taking());
+        assert_eq!(out.target.map(|(_, duration)| duration), Some(1.0));
+        assert!(engine.readout().starts_with("MOVE · B→A"));
+        let sent = run(&mut engine, out.target.unwrap().0, 3.0);
+        assert!(sent.is_empty());
+        assert_eq!(engine.readout(), "MOVE · DONE");
     }
 
     #[test]
