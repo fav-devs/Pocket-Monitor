@@ -100,6 +100,8 @@ internal class PocketDatalinkSession(
   private val videoWindow = AtomicInteger(0)
   private val acksWindow = AtomicInteger(0)
   @Volatile private var lastRxAt = 0L
+  /** `System.nanoTime()` of the last IRAP / IDR access unit; 0 when none on this session. */
+  @Volatile private var lastIrapAt = 0L
   private var openedAt = 0L
   private var statsWindowStart = 0L
 
@@ -293,7 +295,9 @@ internal class PocketDatalinkSession(
       if (!acceptVideo) return
       videoWindow.incrementAndGet()
       val hint = videoCodec ?: return
-      val out = synchronized(assemblerLock) { assembler.ingest(d, length, hint) } ?: return
+      val out = synchronized(assemblerLock) {
+        assembler.ingest(d, length, hint)?.also { if (assembler.lastWasRandomAccess) lastIrapAt = System.nanoTime() }
+      } ?: return
       val pts = System.nanoTime() / 1_000
       val sessionId = id
       video.execute {
@@ -355,6 +359,7 @@ internal class PocketDatalinkSession(
       "videoPacketsPerSec" to videoWindow.getAndSet(0) / elapsed,
       "ackHz" to acksWindow.getAndSet(0) / elapsed,
       "lastRxAgeMs" to lastRxAgeMs,
+      "lastIrapAgeMs" to lastIrapAt.let { if (it != 0L) (now - it) / 1e6 else -1.0 },
     ))
   }
 

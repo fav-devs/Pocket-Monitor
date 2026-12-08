@@ -41,6 +41,8 @@ final class PocketDatalinkSession: @unchecked Sendable {
     var videoPacketsPerSec: Double
     var ackHz: Double
     var lastRxAgeMs: Double
+    /// ms since the last IRAP / IDR access unit; -1 when none on this session.
+    var lastIrapAgeMs: Double
   }
 
   enum OpenError: LocalizedError {
@@ -113,6 +115,8 @@ final class PocketDatalinkSession: @unchecked Sendable {
   private var windowStart: UInt64 = 0
   private var openedAt: UInt64 = 0
   private var lastRxAt: UInt64?
+  /// When the last access unit with an IRAP / IDR slice completed (`q`).
+  private var lastIrapAt: UInt64?
 
   init(id: String, options: Options) {
     self.id = id
@@ -409,7 +413,8 @@ final class PocketDatalinkSession: @unchecked Sendable {
       rxBytesPerSec: Double(rxBytesWindow) / elapsed,
       videoPacketsPerSec: Double(videoWindow) / elapsed,
       ackHz: Double(acksWindow) / elapsed,
-      lastRxAgeMs: lastRxAgeMs)
+      lastRxAgeMs: lastRxAgeMs,
+      lastIrapAgeMs: lastIrapAt.map { Double(now &- $0) / 1e6 } ?? -1)
     rxBytesWindow = 0
     videoWindow = 0
     acksWindow = 0
@@ -517,6 +522,7 @@ final class PocketDatalinkSession: @unchecked Sendable {
       windows.noteVideo(seq: seq)
       videoWindow += 1
       guard let hint = videoCodec, let out = assembler.ingest(d, hint: hint) else { return }
+      if assembler.lastWasRandomAccess { lastIrapAt = Self.now() }
       let pts = Int64(Self.now() / 1_000)
       let au = Data(out.au)
       let codec = out.codec

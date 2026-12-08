@@ -38,6 +38,7 @@ struct PocketDatalinkStatsEvent {
   var videoPacketsPerSec: Double
   var ackHz: Double
   var lastRxAgeMs: Double
+  var lastIrapAgeMs: Double
 }
 
 final class PocketDatalinkOpenException: Exception, @unchecked Sendable {
@@ -186,6 +187,6 @@ public final class PocketDatalinkModule: Module, PocketDatalinkSessionDelegate {
       PocketDatalinkStatsEvent(
         sessionId: session.id, rxPackets: stats.rxPackets, txPackets: stats.txPackets,
         rxBytesPerSec: stats.rxBytesPerSec, videoPacketsPerSec: stats.videoPacketsPerSec,
-        ackHz: stats.ackHz, lastRxAgeMs: stats.lastRxAgeMs))
+        ackHz: stats.ackHz, lastRxAgeMs: stats.lastRxAgeMs, lastIrapAgeMs: stats.lastIrapAgeMs))
   }
 }

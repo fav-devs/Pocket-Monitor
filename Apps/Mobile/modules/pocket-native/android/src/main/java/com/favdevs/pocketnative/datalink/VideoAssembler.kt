@@ -253,6 +253,9 @@ internal class VideoAssembler {
   private var awaitingRandomAccess = false
   var codec: PocketVideoCodec? = null
     private set
+  /** Whether the last AU `ingest` returned carries an IRAP / IDR slice (watchdog `secondsSinceLastIrap`). */
+  var lastWasRandomAccess = false
+    private set
 
   fun ingest(d: ByteArray, length: Int, hint: PocketVideoCodec): Pair<ByteArray, PocketVideoCodec>? {
     val completed = depacketizer.feed(d, length)
@@ -265,8 +268,10 @@ internal class VideoAssembler {
     val headers = AnnexB.nalHeaders(au)
     if (codec == null) codec = AnnexB.detectCodec(headers)
     val c = codec ?: hint
-    if (AnnexB.hasRandomAccess(headers, c)) awaitingRandomAccess = false
+    val randomAccess = AnnexB.hasRandomAccess(headers, c)
+    if (randomAccess) awaitingRandomAccess = false
     if (awaitingRandomAccess && !AnnexB.carriesKeyframe(headers, c)) return null
+    lastWasRandomAccess = randomAccess
     return au to c
   }
 

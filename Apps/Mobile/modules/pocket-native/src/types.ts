@@ -103,6 +103,12 @@ export interface DatalinkStats {
   ackHz: number;
   /** ms since last datagram from the camera. */
   lastRxAgeMs: number;
+  /**
+   * ms since the last access unit carrying an IRAP / IDR slice; -1 when none has arrived on this
+   * session. Absent from older native builds. The feed watchdog reads an IRAP newer than the last
+   * enable as that enable answered (OpenPocketCine #443/#459).
+   */
+  lastIrapAgeMs?: number;
 }
 
 export interface DatalinkFrame {

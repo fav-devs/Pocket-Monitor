@@ -11,6 +11,9 @@
  *   A native `lastVideoAgeMs` in `DatalinkStats` would make this exact (reported as a gap).
  * - Presented frames: only when the picture view reports them (`notePictureStats`); otherwise
  *   decoder ages stay unknown and the watchdog runs on transport ages alone.
+ * - Last IRAP / IDR access unit: from `onStats.lastIrapAgeMs`, exact to the ms at the stats tick
+ *   but known up to 1 s late. The watchdog reads an IRAP newer than the last enable as that enable
+ *   answered (OpenPocketCine #443/#459). Older native builds omit it: the rule stays off.
  */
 import type { DatalinkStats } from '@modules/pocket-native/src/types';
 import { type WatchdogSnapshot, watchdogSnapshot } from '@/core/connection/feedWatchdog';
@@ -54,6 +57,8 @@ export class FeedTracker {
   lastRebuildAt: number | null = null;
   lastStatsAt: number | null = null;
   lastPictureAt: number | null = null;
+  /** Arrival of the last access unit with an IRAP / IDR slice, from native stats. */
+  lastIrapAt: number | null = null;
   videoPackets = 0;
   stickHeld = false;
   zoomHeld = false;
@@ -72,6 +77,7 @@ export class FeedTracker {
     this.lastStatusAt = null;
     this.stats = null;
     this.lastStatsAt = null;
+    this.lastIrapAt = null;
     this.lastRebuildAt = now;
     this.flowHealthy = false;
   }
@@ -90,6 +96,8 @@ export class FeedTracker {
       this.lastVideoAt = now;
       this.videoPackets += stats.videoPacketsPerSec;
     }
+    const irapAge = stats.lastIrapAgeMs;
+    if (irapAge != null && Number.isFinite(irapAge) && irapAge >= 0) this.lastIrapAt = now - irapAge;
   }
   notePicture(stats: PictureStats, now: number): void {
     this.picture = stats;
@@ -134,6 +142,7 @@ export class FeedTracker {
       secondsSinceGimbalThrow: sinceS(now, this.lastGimbalThrowAt),
       gimbalStickHeld: this.stickHeld,
       secondsSinceCameraSet: sinceS(now, this.lastCameraSetAt),
+      secondsSinceLastIrap: sinceS(now, this.lastIrapAt),
       repairReady: !this.repairBlocked,
       tcpPokeReady: true,
     });

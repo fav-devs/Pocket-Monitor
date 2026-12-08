@@ -219,6 +219,23 @@ describe('FeedTracker → FeedWatchdog', () => {
     expect(enables).toBeLessThanOrEqual(2);
   });
 
+  it('passes the native IRAP age to the watchdog (OpenPocketCine #443/#459)', () => {
+    const feed = new FeedTracker();
+    feed.noteEnable(10_000);
+    feed.noteStats(stats(300), 11_000);
+    expect(feed.snapshot(11_000, true).secondsSinceLastIrap, 'older native builds: rule off').toBeNull();
+    feed.noteStats({ ...stats(300), lastIrapAgeMs: -1 }, 11_500);
+    expect(feed.snapshot(11_500, true).secondsSinceLastIrap, 'none since open').toBeNull();
+    feed.noteStats({ ...stats(300), lastIrapAgeMs: 400 }, 12_000);
+    const snap = feed.snapshot(12_500, true);
+    expect(snap.secondsSinceLastIrap).toBeCloseTo(0.9);
+    expect(FeedWatchdog.irapAnsweredLastEnable(snap)).toBe(true);
+    feed.noteEnable(12_600);
+    expect(FeedWatchdog.irapAnsweredLastEnable(feed.snapshot(13_000, true)), 'a new enable needs a new IRAP').toBe(false);
+    feed.resetTransport(14_000);
+    expect(feed.snapshot(14_000, true).secondsSinceLastIrap).toBeNull();
+  });
+
   it('reports link chip values', () => {
     const feed = new FeedTracker();
     feed.noteStats(stats(300), 1000);

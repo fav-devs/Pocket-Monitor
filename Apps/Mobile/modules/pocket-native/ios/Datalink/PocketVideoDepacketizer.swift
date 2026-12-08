@@ -245,6 +245,9 @@ struct PocketVideoAssembler {
   private(set) var codec: PocketVideoCodec?
   private(set) var accessUnits = 0
   private(set) var droppedAccessUnits = 0
+  /// Whether the last AU `ingest` returned carries an IRAP / IDR slice (the feed watchdog's
+  /// `secondsSinceLastIrap`).
+  private(set) var lastWasRandomAccess = false
   var droppedIncomplete: Int { depacketizer.droppedIncomplete }
 
   /// Feeds one pktType-0x02 datagram. Returns a decodable Annex-B AU, if one completed.
@@ -259,12 +262,14 @@ struct PocketVideoAssembler {
     let headers = PocketAnnexB.nalHeaders(au)
     if codec == nil { codec = PocketAnnexB.detectCodec(headers) }
     let c = codec ?? hint
-    if PocketAnnexB.hasRandomAccess(headers, codec: c) { awaitingRandomAccess = false }
+    let randomAccess = PocketAnnexB.hasRandomAccess(headers, codec: c)
+    if randomAccess { awaitingRandomAccess = false }
     guard !awaitingRandomAccess || PocketAnnexB.carriesKeyframe(headers, codec: c) else {
       droppedAccessUnits += 1
       return nil
     }
     accessUnits += 1
+    lastWasRandomAccess = randomAccess
     return (au, c)
   }
 
