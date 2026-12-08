@@ -17,18 +17,6 @@ const list = (f: string) => (f === '-' ? [] : f.split(',').map(Number));
 const close = (a: number | null, b: number | null) => (a == null || b == null ? a == null && b == null : Math.abs(a - b) < 1e-4);
 const res = (f: string) => (f === '-' ? null : parseInt(f, 16));
 
-/**
- * This fork's fixture predates upstream OpenCine's 18× Pocket 4 Pro ceiling (November 2026
- * firmware, `CamFov.maxFactor = 18`, lens18x = 3906). We port upstream, so these rows are asserted
- * against the upstream value instead. Everything else must match the fixture exactly.
- */
-function upstreamOverride(row: string[]): string | null {
-  if (row[0] === 'factorLens' && row[1] === '3000') return String(3 + ((3000 - 651) / (2604 - 651)) * 9);
-  if (row[0] === 'lensPosition' && Number(row[1]) >= 18) return '3906';
-  if (row[0] === 'activeZoomStops' && row[1] === 'Osmo Pocket 4 Pro' && row[row.length - 1] === '1.0000,3.0000,6.0000,12.0000') return '1,3,6,12,18';
-  return null;
-}
-
 describe('CamFov golden vectors', () => {
   it('fixture is present and covers every kind', () => {
     expect(vectors.length).toBeGreaterThan(250);
@@ -42,7 +30,7 @@ describe('CamFov golden vectors', () => {
       if (!ok) failures.push(label);
     };
     for (const row of vectors) {
-      const want = upstreamOverride(row) ?? row[row.length - 1];
+      const want = row[row.length - 1];
       const label = row.join(' | ');
       switch (row[0]) {
         case 'factorRaw':

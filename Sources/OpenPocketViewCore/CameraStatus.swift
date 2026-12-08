@@ -77,7 +77,7 @@ public struct CameraStatus: Equatable, Sendable {
     public var zoomFactorRaw: UInt32 = 0
     /// `cam_lens_state` u16-LE `@14`. nil until a long enough push arrives.
     public var zoomLens: UInt16?
-    /// Hybrid zoom (1.0×…12×). Prefers lens `@14` (monotonic 1×→12× pinch).
+    /// Hybrid zoom (1.0×…18×). Prefers lens `@14` (monotonic 1×→18× pinch).
     public var zoomFactor: Double? {
         CamFov.hybridFactor(raw: zoomFactorRaw, lens: zoomLens)
     }

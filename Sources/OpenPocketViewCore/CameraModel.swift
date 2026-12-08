@@ -125,7 +125,10 @@ public struct CameraModel: Equatable, Sendable {
             default: return false
             }
         }()
-        if isPro { return digitalLocked ? [1, 3] : [1, 3, 6, 12] }
+        // 18× is the Pocket 4 Pro's digital ceiling since DJI's November 2026 firmware. The
+        // firmware version is not known to be decodable, so older firmware is left to clamp the
+        // ask to 12×; the lens it reports back is what the readout shows.
+        if isPro { return digitalLocked ? [1, 3] : [1, 3, 6, 12, 18] }
         if digitalLocked { return [1] }
         if isPocket4 { return [1, 2, 4] }
         if isPocket3 {

@@ -650,7 +650,7 @@ import Testing
         let pocket4 = CameraModel.resolve(modelId: 0x0021, name: nil)
         let pocket3 = CameraModel.resolve(modelId: 0x0020, name: nil)
         let nano = CameraModel.resolve(modelId: 0x0019, name: nil)
-        #expect(pro.zoomStops == [1, 3, 6, 12])
+        #expect(pro.zoomStops == [1, 3, 6, 12, 18])  // 18× since the November 2026 firmware.
         #expect(pocket4.zoomStops == [1, 2, 4])
         #expect(pocket3.zoomStops == [1, 2, 4])
         #expect(nano.zoomStops == [1])
