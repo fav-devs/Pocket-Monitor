@@ -63,7 +63,7 @@ export const settingsSections: SettingsSectionInfo[] = [
   { id: 'exposure', title: 'Exposure & Look', icon: Sun03Icon },
   { id: 'assists', title: 'View Assists', icon: ChartHistogramIcon },
   { id: 'media', title: 'Media & Delivery', icon: Video01Icon },
-  { id: 'sharing', title: 'Feed sharing', icon: LiveStreaming01Icon },
+  { id: 'sharing', title: 'Sharing', icon: LiveStreaming01Icon },
   { id: 'storage', title: 'Storage & System', icon: HardDriveIcon },
   { id: 'support', title: 'Support', icon: CustomerSupportIcon },
   { id: 'about', title: 'About & Legal', icon: InformationCircleIcon },

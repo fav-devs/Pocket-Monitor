@@ -8,6 +8,7 @@ import { desktopCameraEnabled } from '@/camera/bootstrap';
 import { desktopShareNote } from '@/camera/desktop/sharing';
 import { CameraWiFiQRCode } from '@/core/ble/wifiQr';
 import { readWifiPassword } from '@/features/pairing/credentials';
+import { LiveStreamSection, LiveStreamUnavailable } from '@/features/livestream/LiveStreamSection';
 import { encodeQr, qrPath } from '@/features/watcher/qr';
 import { reclaimFeedControl, setDesktopFeedSharing, useFeedSharingStatus, type FeedSharingStatus } from '@/features/watcher/useFeedSharing';
 import { Chip } from '@/components/chip';
@@ -126,6 +127,7 @@ export function SharingSection() {
         <Group label="Watch a feed">
           <LinkRow icon={ViewIcon} title="Join as watcher" onPress={() => router.push('/watcher')} last />
         </Group>
+        <LiveStreamUnavailable />
       </>
     );
   }
@@ -205,6 +207,7 @@ export function SharingSection() {
           last
         />
       </Group>
+      <LiveStreamSection />
       <Sheet visible={showCode} title="Join camera Wi-Fi" onClose={() => setShowCode(false)} expandable={false}>
         <View style={styles.codeBody}>
           {join.payload ? <JoinCode payload={join.payload} /> : <View style={[styles.codePlate, styles.codeEmpty]} />}

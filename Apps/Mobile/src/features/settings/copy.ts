@@ -6,7 +6,7 @@
 export const SettingsCopy = {
   hdrPanel: 'Panel brightness only. Judge exposure on the scopes.',
   hideChrome: 'Tap the picture to bring it back.',
-  remoteShutter: 'Volume buttons',
+  remoteShutter: 'Volume and media buttons record',
   headTracking: 'Needs AirPods Pro, 3, Max or later.',
   headTrackingPlatform: 'iPhone only.',
   noGimbal: 'Needs a camera with a gimbal.',

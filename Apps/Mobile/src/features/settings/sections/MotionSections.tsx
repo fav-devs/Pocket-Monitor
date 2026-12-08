@@ -45,7 +45,7 @@ export function InputSection() {
   return (
     <>
       <Group label="Input & orientation">
-        <SwitchRow icon={VolumeHighIcon} title="Remote shutter" subtitle={SettingsCopy.remoteShutter} value={remote} onChange={setRemote} />
+        <SwitchRow icon={VolumeHighIcon} title="Bluetooth Remote Shutter" subtitle={SettingsCopy.remoteShutter} value={remote} onChange={setRemote} />
         <SwitchRow icon={ScreenRotationIcon} title="Auto-Rotate Feed" value={rotate} onChange={setRotate} last />
       </Group>
       <Group label="Controller">

@@ -45,6 +45,8 @@ import { FocusEvBox } from './feed/FocusEvBox';
 import { focusLockHoldsTap, longPressFocusBox, toggleFocusLock } from './feed/focusLock';
 import { DesktopGestureHold, HandViewOverlay } from './feed/HandViewOverlay';
 import { MonitorTrackingOverlay } from './feed/MonitorTrackingOverlay';
+import { LiveStreamControl } from '@/features/livestream/LiveStreamControl';
+import { useRemoteShutter } from '@/features/remoteShutter/useRemoteShutter';
 import { GimbalLockChip, LiveGimbalButton } from './gimbal/LiveGimbalControls';
 import { LiveGimbalStick } from './gimbal/LiveGimbalStick';
 import { MotionPathOverlay, MotionRunPill } from './gimbal/MotionControl';
@@ -145,6 +147,7 @@ export default function LiveScreen() {
   const stableNotice = useCallback((m: string, t?: 'info' | 'warning' | 'error' | 'success') => noticeRef.current(m, t), []);
 
   const record = useRecordControl(stableNotice);
+  useRemoteShutter(stableNotice);
 
   // A fresh live view starts at DISP 1, unlocked, nothing open.
   useEffect(() => {
@@ -231,6 +234,16 @@ export default function LiveScreen() {
       stick: { rect: layout.stick },
       runPill: { rect: rect(layout.stage.x, belowStatus, layout.stage.width, 44), v: 'start' },
       marker: { rect: layout.marker, h: 'start', v: 'start' },
+      // Go live / LIVE: top centre, clear of status, REC and the assists along the picture's edges.
+      liveStream: {
+        rect: rect(
+          layout.stage.x + layout.stage.width / 2 - 60,
+          layout.portrait ? (layout.fillsPicture ? maxY(layout.quick) + 8 : belowStatus) : layout.status.y,
+          120,
+          32,
+        ),
+        v: 'start',
+      },
     }),
     [layout, belowStatus],
   );
@@ -561,6 +574,9 @@ export default function LiveScreen() {
             ) : null}
             <MovableItem id="status" layout={movable} label="Status">
               <CameraStatusCluster />
+            </MovableItem>
+            <MovableItem id="liveStream" layout={movable} label="Live stream">
+              <LiveStreamControl />
             </MovableItem>
             <MovableItem id="values" layout={movable} label="Exposure">
               <CaptureReadout exposureOnly />

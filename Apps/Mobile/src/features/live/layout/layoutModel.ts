@@ -23,9 +23,9 @@ export interface Point {
 }
 
 /** Movable chrome over the picture. Strip controls, record, media and Fit/Fill stay fixed. */
-export type MovableId = 'quick' | 'lock' | 'status' | 'statusLead' | 'values' | 'zoom' | 'gimbal' | 'stick' | 'runPill' | 'marker';
+export type MovableId = 'quick' | 'lock' | 'status' | 'statusLead' | 'values' | 'zoom' | 'gimbal' | 'stick' | 'runPill' | 'marker' | 'liveStream';
 
-export const MOVABLE_IDS: MovableId[] = ['quick', 'lock', 'status', 'statusLead', 'values', 'zoom', 'gimbal', 'stick', 'runPill', 'marker'];
+export const MOVABLE_IDS: MovableId[] = ['quick', 'lock', 'status', 'statusLead', 'values', 'zoom', 'gimbal', 'stick', 'runPill', 'marker', 'liveStream'];
 
 export const MOVABLE_LABEL: Record<MovableId, string> = {
   quick: 'Quick icons',
@@ -38,6 +38,7 @@ export const MOVABLE_LABEL: Record<MovableId, string> = {
   stick: 'Stick',
   runPill: 'Motion Control',
   marker: 'Marker',
+  liveStream: 'Live stream',
 };
 
 export type ItemSize = 'S' | 'M' | 'L';
@@ -55,6 +56,7 @@ export const ITEM_SIZES: Record<MovableId, ItemSize[]> = {
   stick: ['S', 'M', 'L'],
   runPill: [],
   marker: ['M', 'L'],
+  liveStream: ['M', 'L'],
 };
 
 export type LayoutSlot = 'landscape' | 'portrait' | 'wide';

@@ -18,6 +18,7 @@ import { isWideWindow } from '@/constants/layout';
 import { AppThemeProvider, useTheme } from '@/constants/theme';
 import { PhoneGesturesHost } from '@/features/gestures/PhoneGesturesHost';
 import { HandoffHost } from '@/features/handoff/HandoffHost';
+import { LiveStreamHost } from '@/features/livestream/LiveStreamHost';
 import { MarkerHost } from '@/features/markers/MarkerHost';
 import { AppShell } from '@/features/shell/AppShell';
 import { FeedSharingHost } from '@/features/watcher/useFeedSharing';
@@ -82,6 +83,8 @@ function RootLayoutInner() {
               <MarkerHost />
               {/* Clips and sidecars to AI Cut after downloads (Settings → Media), and its toast. */}
               <HandoffHost />
+              {/* Live stream: confirmations, the Live pill off the monitor, ending on background. */}
+              <LiveStreamHost />
             </BottomSheetModalProvider>
           </CameraProvider>
         </ThemeProvider>
