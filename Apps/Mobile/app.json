@@ -23,7 +23,7 @@
           "_opc-mon._tcp"
         ],
         "NSCameraUsageDescription": "Scan a camera Wi-Fi QR code, and read your hand gestures with the front camera when you choose it.",
-        "NSMicrophoneUsageDescription": "Hear a double clap to recentre the gimbal while gestures are on. Nothing is recorded.",
+        "NSMicrophoneUsageDescription": "Send this phone's sound with your live stream, and hear a double clap to recentre the gimbal while gestures are on. Nothing is saved on the phone.",
         "NSPhotoLibraryAddUsageDescription": "Save clips and stills from your camera to Photos.",
         "NSLocationWhenInUseUsageDescription": "iOS needs location access to read the camera Wi-Fi network name.",
         "UIBackgroundModes": [
@@ -125,7 +125,7 @@
         "expo-camera",
         {
           "cameraPermission": "Scan a camera Wi-Fi QR code, and read your hand gestures with the front camera when you choose it.",
-          "microphonePermission": "Hear a double clap to recentre the gimbal while gestures are on. Nothing is recorded.",
+          "microphonePermission": "Send this phone's sound with your live stream, and hear a double clap to recentre the gimbal while gestures are on. Nothing is saved on the phone.",
           "recordAudioAndroid": true
         }
       ],

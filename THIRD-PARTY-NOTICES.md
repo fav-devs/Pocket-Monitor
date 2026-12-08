@@ -65,6 +65,30 @@ project (see [NOTICE](NOTICE), the
 [protocol handbook](https://openpocketcine.app/docs/), and
 [`docs/protocol-notes.md`](docs/protocol-notes.md)).
 
+## Live streaming engine (Mobile)
+
+- **Source:** ported from [OpenCine](https://github.com/erik-sutton95/OpenCine) (upstream
+  `80247e71`), Copyright 2026 Erik Sutton and OpenCine contributors, Apache License 2.0.
+- **iOS:** `Apps/Mobile/modules/pocket-native/ios/Stream/` carries OpenCine's Swift
+  `OpenCineStreaming` engine (AMF0, RTMP chunk stream, publish session, FLV payloads, send queue,
+  bitrate and reconnect policies, run controller, frame pacer) and its Apple shell (Network.framework
+  connection, VideoToolbox H.264, AVFoundation AAC, Core Image picture fitter, microphone,
+  publisher), each file marked with its upstream path; `StreamSupport.swift` reduces the core
+  types it needs.
+- **Android:** `Apps/Mobile/modules/pocket-native/android/src/main/java/com/favdevs/pocketnative/stream/`
+  is a Kotlin port of the same engine (upstream runs the Swift engine through JNI) with OpenCine's
+  Android shell (socket connection, MediaCodec H.264 and AAC, microphone) adapted to Pocket
+  Monitor's shared GL thread. Its unit test reads upstream's FFmpeg RTMP capture
+  (`src/test/resources/stream/rtmp-ffmpeg-publish.hex`, from OpenCine `Fixtures/`).
+- **Also from OpenCine/OpenPocketCine (Apache 2.0):** the camera's own livestream sequence
+  (`Apps/Mobile/src/core/streaming/cameraPublish.ts`, from `DJIStreamPublishing` and the
+  `dji-livestream-frames.tsv` vectors), the destination, preset, quality and copy rules in
+  `Apps/Mobile/src/core/streaming/`, and the remote shutter policy in
+  `Apps/Mobile/src/core/remoteShutter/`.
+
+No third-party RTMP library is used or distributed: the engine is OpenCine's own code. The phone
+uses the platform's hardware encoders and TLS.
+
 ## Lucide HUD icons
 
 - **Homepage:** <https://github.com/lucide-icons/lucide>
