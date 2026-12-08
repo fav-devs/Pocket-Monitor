@@ -10,6 +10,8 @@ const isLive = (phase: ConnectionPhase) => phase === 'live' || phase === 'recove
  * background task when the app leaves the foreground while armed (PocketBackgroundGrace), so the
  * datalink and ACK pump keep running for iOS's background allowance.
  *
+ * While away, session recovery is held (`holdRecovery`) on every platform and runs on return.
+ *
  * On return nothing is re-sent here. A session that is still live or recovering belongs to its
  * FeedWatchdog, the only owner of a repeated `0x09/0xa8` (CONTEXT.md "Enable-once", "Watchdog").
  * Only a session that gave up while the app was away is reconnected, with `retry()`: a fresh spine
@@ -22,6 +24,19 @@ export function useBackgroundGrace() {
   useEffect(() => {
     quietly(backgroundIos?.setGraceArmed(live));
   }, [live]);
+
+  // Every platform: no session recovery dials while the app is in the background (Android blocks
+  // the app's network there); one that came due runs on return (upstream SessionRecoveryEpisode).
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'background') session.holdRecovery?.(true);
+      else if (next === 'active') session.holdRecovery?.(false);
+    });
+    return () => {
+      sub.remove();
+      session.holdRecovery?.(false);
+    };
+  }, [session]);
 
   useEffect(() => {
     if (!backgroundIos) return;

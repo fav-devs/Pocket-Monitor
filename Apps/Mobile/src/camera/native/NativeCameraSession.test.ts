@@ -503,3 +503,58 @@ describe('NativeCameraSession media', () => {
     await session.disconnect();
   });
 });
+
+describe('NativeCameraSession recovery while the app is away (upstream SessionRecoveryEpisode pause)', () => {
+  type Recovering = { lastTarget: unknown; recoverSession(why: string): Promise<void> };
+
+  it('holds a recovery in the background and runs it once on return', async () => {
+    const cam = fakeCamera();
+    const session = new NativeCameraSession(cam.deps);
+    const connect = vi.spyOn(session, 'connect').mockResolvedValue(undefined);
+    (session as unknown as Recovering).lastTarget = TARGET;
+    session.holdRecovery(true);
+    await (session as unknown as Recovering).recoverSession('camera Wi-Fi lost');
+    await (session as unknown as Recovering).recoverSession('datalink rejoin failed');
+    expect(connect).not.toHaveBeenCalled();
+    session.holdRecovery(false);
+    await Promise.resolve();
+    expect(connect).toHaveBeenCalledTimes(1);
+    session.holdRecovery(false);
+    expect(connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not count an attempt that failed after the app left', async () => {
+    const cam = fakeCamera();
+    const session = new NativeCameraSession(cam.deps);
+    const r = session as unknown as Recovering;
+    r.lastTarget = TARGET;
+    // Each attempt fails; the first fails after the app went to the background.
+    const connect = vi.spyOn(session, 'connect').mockImplementation(async () => {
+      if (connect.mock.calls.length === 1) session.holdRecovery(true);
+    });
+    const failLive = vi.spyOn(session as unknown as { failLive(f: unknown): Promise<void> }, 'failLive').mockResolvedValue(undefined);
+    await r.recoverSession('camera Wi-Fi lost');
+    expect(connect).toHaveBeenCalledTimes(1);
+    session.holdRecovery(false); // the retired attempt runs again: still the first of two
+    await vi.waitFor(() => expect(connect).toHaveBeenCalledTimes(2));
+    await r.recoverSession('camera Wi-Fi lost'); // second of two
+    expect(connect).toHaveBeenCalledTimes(3);
+    await r.recoverSession('camera Wi-Fi lost'); // budget spent
+    expect(connect).toHaveBeenCalledTimes(3);
+    expect(failLive).toHaveBeenCalledTimes(1);
+  });
+
+  it('forgets a held recovery when the operator disconnects', async () => {
+    const cam = fakeCamera();
+    const session = new NativeCameraSession(cam.deps);
+    const connect = vi.spyOn(session, 'connect').mockResolvedValue(undefined);
+    (session as unknown as Recovering).lastTarget = TARGET;
+    session.holdRecovery(true);
+    await (session as unknown as Recovering).recoverSession('camera Wi-Fi lost');
+    await session.disconnect();
+    session.holdRecovery(false);
+    await Promise.resolve();
+    expect(connect).not.toHaveBeenCalled();
+  });
+});
+

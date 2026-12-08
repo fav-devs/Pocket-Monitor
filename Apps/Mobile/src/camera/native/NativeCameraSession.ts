@@ -225,6 +225,10 @@ export class NativeCameraSession implements CameraSession {
   private readonly pathRecovery = new CameraPathRecovery();
   private repairing = false;
   private sessionRecoveries = 0;
+  /** The app is in the background: recovery waits (`holdRecovery`). */
+  private recoveryHeld = false;
+  /** Why a recovery came due while held; it runs on return. */
+  private heldRecovery: string | null = null;
   private lastLocalAddress: string | null = null;
 
   // ── controls ──
@@ -519,6 +523,7 @@ export class NativeCameraSession implements CameraSession {
 
   async disconnect(): Promise<void> {
     this.attempt += 1;
+    this.heldRecovery = null;
     await this.teardown({ leaveWifi: true });
     this.corePhase = { kind: 'idle' };
     this.set((s) => ({
@@ -1463,10 +1468,31 @@ export class NativeCameraSession implements CameraSession {
     if (token === this.attempt) this.refreshLivePhase();
   }
 
+  /**
+   * Upstream `SessionRecoveryEpisode.pause()` / `resume()` (OpenCine 726f8a7b, f7aa8369): in the
+   * background no recovery dials, since the platform may block the app's network (Android EPERM
+   * about 5 s after leaving) and the whole budget would be spent before the operator returns. A
+   * recovery that came due while held, or whose attempt failed while held, runs on return.
+   */
+  holdRecovery(held: boolean): void {
+    if (this.recoveryHeld === held) return;
+    this.recoveryHeld = held;
+    this.log(`session: recovery ${held ? 'held (app in background)' : 'released (app in foreground)'}`);
+    if (held) return;
+    const why = this.heldRecovery;
+    this.heldRecovery = null;
+    if (why && this.corePhase.kind !== 'live') void this.recoverSession(why);
+  }
+
   /** Bounded SessionRecovery: re-run the whole spine (BLE → Wi-Fi → datalink), up to twice. */
   private async recoverSession(why: string): Promise<void> {
     const target = this.lastTarget;
     if (!target) return;
+    if (this.recoveryHeld) {
+      if (!this.heldRecovery) this.log(`session: recovery held until the app returns (${why})`);
+      this.heldRecovery = why;
+      return;
+    }
     if (this.sessionRecoveries >= 2) {
       await this.failLive({ kind: 'datalink-handshake' });
       return;
@@ -1476,8 +1502,16 @@ export class NativeCameraSession implements CameraSession {
     this.log(`session: recovery ${recoveries} (${why})`);
     this.notice('Reconnecting to the camera', 'warning');
     await this.connect(target, this.lastOptions);
-    // `connect` resets the counter on success; keep the budget across failed attempts.
-    if (this.corePhase.kind !== 'live') this.sessionRecoveries = recoveries;
+    if (this.corePhase.kind === 'live') return;
+    // `connect` resets the counter on success; keep the budget across failed attempts. An attempt
+    // that failed after the app left is retired without counting and runs again on return.
+    if (this.recoveryHeld) {
+      this.sessionRecoveries = recoveries - 1;
+      this.heldRecovery = why;
+      this.log(`session: recovery ${recoveries} failed in the background; retried on return`);
+      return;
+    }
+    this.sessionRecoveries = recoveries;
   }
 
   private async failLive(failure: ConnectFailure): Promise<void> {

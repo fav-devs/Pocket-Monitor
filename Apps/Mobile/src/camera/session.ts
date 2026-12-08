@@ -210,6 +210,14 @@ export interface CameraSession {
    * decoder ages to the watchdog. Sessions without a native decoder ignore it.
    */
   notePictureStats?(stats: PictureFrameStats): void;
+
+  /**
+   * Optional (additive). The app left (`true`) or regained (`false`) the foreground. While held,
+   * a session recovery does not dial: the platform may block the app's network in the background
+   * and every attempt would fail at once. A recovery that came due while held runs on return.
+   * Mirrors upstream `SessionRecoveryEpisode.pause()` / `resume()`.
+   */
+  holdRecovery?(held: boolean): void;
 }
 
 /** Presented-frame stats from the picture view (subset of `VideoFrameStats`). */
