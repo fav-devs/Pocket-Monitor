@@ -15,7 +15,8 @@ const KEY_ZOOM_RATE = 0.6;
  * Space/R record · S still · arrows pan/tilt (combine for diagonals) · C recenter ·
  * +/- zoom · 0 wide · F selfie flip · V cycle gimbal mode · X stop tracking ·
  * [ / ] step resolution / frame rate · G gallery · M marker (while recording) ·
- * Z P L I zebra/peaking/cube/mirror · H hide chrome · Esc close the viewfinder.
+ * Z P L I zebra/peaking/cube/mirror · N U O level/EV meter/guides · B focus box lock ·
+ * H hide chrome · Esc close the viewfinder.
  *
  * Inside the desktop app the keys are the desktop viewfinder's superset instead (§1.R of
  * `docs/desktop-expo-port.md`, `./desktopKeys.ts`): Rust decides every key.
@@ -130,6 +131,22 @@ export function useKeyboardShortcuts(actions: LiveInputActions, enabled: boolean
         case 'i':
         case 'I':
           a.toggleAssist('mirror');
+          break;
+        case 'n':
+        case 'N':
+          a.toggleAssist('level');
+          break;
+        case 'u':
+        case 'U':
+          a.toggleAssist('ev');
+          break;
+        case 'o':
+        case 'O':
+          a.toggleAssist('guides');
+          break;
+        case 'b':
+        case 'B':
+          a.toggleFocusLock?.();
           break;
         case 'h':
         case 'H':

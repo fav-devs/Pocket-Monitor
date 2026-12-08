@@ -25,7 +25,10 @@ export interface LiveInputActions {
   openGallery: () => void;
   /** Optional (additive). A marker on the take being recorded (`M`, the gamepad's Menu button). */
   addMarker?: (source: 'key' | 'gamepad') => void;
-  toggleAssist: (assist: 'zebra' | 'peaking' | 'lut' | 'mirror') => void;
+  /** `level`, `ev` and `guides` are additive (desktop `N`, `U`, `O`). */
+  toggleAssist: (assist: 'zebra' | 'peaking' | 'lut' | 'mirror' | 'level' | 'ev' | 'guides') => void;
+  /** Optional (additive). Lock or unlock the focus box where it is (desktop `B`). */
+  toggleFocusLock?: () => void;
   toggleChrome: () => void;
   closeViewfinder: () => void;
   notice: (message: string, tone?: 'info' | 'warning' | 'error' | 'success') => void;

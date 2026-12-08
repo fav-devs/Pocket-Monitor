@@ -16,7 +16,7 @@ const SWALLOW = new Set([' ', 'Tab', 'F11', ...ARROWS]);
 const DESKTOP_KEYS = new Set([
   ' ', 'Escape', 'Tab', 'F11', ...ARROWS,
   'r', 't', 's', 'c', '+', '=', '-', '_', '0', 'f', 'v', 'g', 'x', '[', ']', 'h', 'e', 'k', 'a', 'z', 'p', 'l', 'm', 'i',
-  'j', 'y', '1', '2', '3', '4', '5', '6',
+  'j', 'y', '1', '2', '3', '4', '5', '6', 'b', 'n', 'u', 'o',
 ]);
 
 export function isDesktopKey(key: string): boolean {
@@ -80,6 +80,18 @@ export function runDesktopKeyAction(action: DesktopKeyAction, a: LiveInputAction
       break;
     case 'toggle-gestures':
       // Switched and saved in Rust; `gestures://state` and a notice follow.
+      break;
+    case 'toggle-focus-lock':
+      a.toggleFocusLock?.();
+      break;
+    case 'toggle-level':
+      a.toggleAssist('level');
+      break;
+    case 'toggle-ev-meter':
+      a.toggleAssist('ev');
+      break;
+    case 'toggle-guides':
+      a.toggleAssist('guides');
       break;
   }
 }

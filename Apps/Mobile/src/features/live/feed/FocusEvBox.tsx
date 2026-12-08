@@ -1,14 +1,18 @@
+import { LockIcon } from '@hugeicons/core-free-icons';
 import { useMemo, useRef, useState } from 'react';
-import { Text, View } from 'react-native';
+import { AccessibilityInfo, Pressable, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Svg, { Circle, Line } from 'react-native-svg';
 import { useCamera, useCameraSession } from '@/camera';
+import { Icon } from '@/components/icon';
 import { fonts, useTheme } from '@/constants/theme';
+import { focusBoxRect } from '@/core/monitor/focusBox';
 import { nearestIndex } from '../capture/CaptureSheetHost';
 import { textShadow } from '../chrome/primitives';
 import { evLabel } from '../format';
 import { haptics } from '../haptics';
 import type { Rect } from '../layout/fieldMonitorLayout';
+import { useLiveUi } from '../liveUiStore';
 
 /** Finger travel per EV option while dragging the sun. */
 const STEP = 12;
@@ -48,6 +52,7 @@ export function FocusEvBox({ picture, enabled }: { picture: Rect; enabled: boole
   const { control } = useCameraSession();
   const focus = useCamera((s) => s.focus);
   const tracking = useCamera((s) => s.tracking.status !== 'idle' && !!s.tracking.box);
+  const focusLocked = useLiveUi((s) => s.focusLocked);
   const e = useCamera((s) => s.exposure);
   const evApplies = e.mode !== 'manual' || e.isoAuto || e.shutterAuto;
   const [preview, setPreview] = useState<number | null>(null);
@@ -85,11 +90,10 @@ export function FocusEvBox({ picture, enabled }: { picture: Rect; enabled: boole
   );
 
   if (tracking || picture.width < 1) return null;
-  const side = Math.round(Math.min(picture.width, picture.height) * 0.17);
-  const fx = (focus.hasPoint ? focus.x : 0.5) * picture.width;
-  const fy = (focus.hasPoint ? focus.y : 0.5) * picture.height;
-  const left = Math.min(Math.max(fx - side / 2, 4), picture.width - side - 4);
-  const top = Math.min(Math.max(fy - side / 2, 4), picture.height - side - 4);
+  const box = focusBoxRect(picture.width, picture.height, focus.hasPoint ? focus : null);
+  const side = box.width;
+  const left = box.x;
+  const top = box.y;
   // The sun sits right of the box (left of it near the trailing edge), raised for +EV.
   const value = preview != null ? e.evOptions[preview] : evApplies ? e.ev : (e.meteredEv ?? 0);
   const span = side * 0.9;
@@ -117,6 +121,32 @@ export function FocusEvBox({ picture, enabled }: { picture: Rect; enabled: boole
         <View style={{ position: 'absolute', top: side / 2 - 0.5, left: 0, height: 1, width: tick, backgroundColor: color }} />
         <View style={{ position: 'absolute', top: side / 2 - 0.5, right: 0, height: 1, width: tick, backgroundColor: color }} />
       </View>
+      {focusLocked ? (
+        // Long-press lock: a lock at the box's lower corner, across from the sun; tap it to unlock.
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Unlock focus box"
+          hitSlop={10}
+          onPress={() => {
+            useLiveUi.getState().set({ focusLocked: false });
+            haptics.light();
+            AccessibilityInfo.announceForAccessibility('Focus box unlocked');
+          }}
+          style={{
+            position: 'absolute',
+            left: onRight ? Math.max(0, left - 26) : Math.min(picture.width - 24, left + side + 2),
+            top: top + side - 24,
+            width: 24,
+            height: 24,
+            borderRadius: 12,
+            backgroundColor: 'rgba(0,0,0,0.45)',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <Icon icon={LockIcon} size={14} color={color} strokeWidth={2} />
+        </Pressable>
+      ) : null}
       {preview != null ? (
         <View pointerEvents="none" style={{ position: 'absolute', left: sunX + 21.5, top: top + side / 2 - span / 2 - 6, width: 1, height: span + 12, backgroundColor: color, opacity: 0.7 }} />
       ) : null}

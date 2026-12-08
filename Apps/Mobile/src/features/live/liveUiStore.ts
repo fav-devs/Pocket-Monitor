@@ -44,6 +44,8 @@ interface LiveUiState {
   stopConfirmOpen: boolean;
   /** The operator holds the on-screen stick (wins over gamepad/keyboard). */
   stickHeld: boolean;
+  /** Long-press on the focus box locked it: picture taps do not move focus. */
+  focusLocked: boolean;
   set: (patch: Partial<Omit<LiveUiState, 'set' | 'reset'>>) => void;
   reset: () => void;
 }
@@ -57,6 +59,7 @@ const initial = {
   zoomDialOpen: false,
   stopConfirmOpen: false,
   stickHeld: false,
+  focusLocked: false,
 };
 
 /** Transient live-screen UI state. Not persisted: a new live view starts at DISP 1, unlocked. */

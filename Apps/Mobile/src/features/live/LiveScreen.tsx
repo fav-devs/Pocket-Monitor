@@ -39,8 +39,10 @@ import { Slot, onVideo, rectStyle } from './chrome/primitives';
 import { SessionRecoveryOverlay } from './chrome/SessionRecoveryOverlay';
 import { BackButton, DispButton, LeadingControls, LockGroup, MediaButton, QuickIcons, useQuickCount } from './chrome/StripControls';
 import { PortraitAspectToggle } from './chrome/SystemButtons';
+import { useRotationHold } from './chrome/useRotationHold';
 import { FeedGestureWell } from './feed/FeedGestureWell';
 import { FocusEvBox } from './feed/FocusEvBox';
+import { focusLockHoldsTap, longPressFocusBox, toggleFocusLock } from './feed/focusLock';
 import { DesktopGestureHold, HandViewOverlay } from './feed/HandViewOverlay';
 import { MonitorTrackingOverlay } from './feed/MonitorTrackingOverlay';
 import { GimbalLockChip, LiveGimbalButton } from './gimbal/LiveGimbalControls';
@@ -188,6 +190,12 @@ export default function LiveScreen() {
 
   useGimbalDrivePump(session, live);
 
+  // The monitor lock also holds the screen's rotation; leaving live unlocks the focus box.
+  useRotationHold(ui.locked);
+  useEffect(() => {
+    if (!live) useLiveUi.getState().set({ focusLocked: false });
+  }, [live]);
+
   // Layout: the geometry, then the active saved layout's positions for this orientation.
   const slot = layoutSlot(width, height, WIDE_LAYOUT_MIN_WIDTH);
   const saved = useSlotLayout(slot);
@@ -266,6 +274,8 @@ export default function LiveScreen() {
         : { ...layout.picture },
     [drawn, layout.picture],
   );
+  const pictureRef = useRef(pictureRect);
+  pictureRef.current = pictureRect;
 
   // Stick mapping: expo throw, tilt invert, picture-relative pan (selfie XOR mirror), Direction Lock.
   const getMapping = useCallback((): StickMapping => {
@@ -375,10 +385,14 @@ export default function LiveScreen() {
         addMarker(source);
       },
       toggleAssist: (a) => {
-        const tool = a === 'zebra' ? 'ZEBRA' : a === 'peaking' ? 'PEAK' : a === 'lut' ? 'LUT' : 'MIRROR';
+        const tool = ({ zebra: 'ZEBRA', peaking: 'PEAK', lut: 'LUT', mirror: 'MIRROR', level: 'LEVEL', ev: 'EV', guides: 'GUIDES' } as const)[a];
         const store = useAssists.getState();
         store.toggle(tool, 'live');
         stableNotice(`${tool} ${store.isOn(tool, 'live') ? 'off' : 'on'}`);
+      },
+      toggleFocusLock: () => {
+        toggleFocusLock();
+        stableNotice(useLiveUi.getState().focusLocked ? 'Focus box locked' : 'Focus box unlocked');
       },
       toggleChrome: () => {
         const s = useLiveUi.getState();
@@ -421,6 +435,8 @@ export default function LiveScreen() {
           session.control.stopTracking().catch(() => {});
           return;
         }
+        // A locked focus box stays where it is (drawing a tracking box still works).
+        if (focusLockHoldsTap(stableNotice)) return;
         if (p.tapToTrack && s.capabilities.tracking && s.tracking.available) {
           session.control.startTracking(pt).catch(() => {});
           return;
@@ -436,7 +452,10 @@ export default function LiveScreen() {
         session.control.startTracking(box).catch(() => {});
       },
       onDisp: (clean: boolean) => useLiveUi.getState().set({ disp: clean ? 'clean' : 'live', captureSheet: null, zoomDialOpen: false }),
-      onLongPress: (pt: { x: number; y: number }) => setPrompt(pt),
+      // On the focus box a long-press locks it; elsewhere it offers Edit layout.
+      onLongPress: (pt: { x: number; y: number }) => {
+        if (!longPressFocusBox(pt, pictureRef.current, session.getState())) setPrompt(pt);
+      },
     }),
     [session, stableNotice],
   );

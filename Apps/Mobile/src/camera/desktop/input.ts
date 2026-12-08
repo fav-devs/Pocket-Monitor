@@ -181,7 +181,13 @@ export type DesktopKeyAction =
   /** `J`: gestures on or off, already switched in Rust; the web reflects it. */
   | 'toggle-gestures'
   /** `M` (additive): a marker on the take being recorded; the web owns markers. */
-  | 'marker';
+  | 'marker'
+  /** `B` (additive): lock or unlock the focus box. */
+  | 'toggle-focus-lock'
+  /** `N`, `U`, `O` (additive): the LEVEL, EV and GUIDES assists. */
+  | 'toggle-level'
+  | 'toggle-ev-meter'
+  | 'toggle-guides';
 
 /** One key event to Rust. Resolves with the web's part, if any. */
 export async function controlKey(key: string, down: boolean, repeat = false): Promise<DesktopKeyAction | null> {

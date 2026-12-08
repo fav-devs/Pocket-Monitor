@@ -76,6 +76,14 @@ pub enum UiAction {
     ToggleGestures,
     /// `M`: a marker on the take being recorded. The web keeps markers and their clock.
     Marker,
+    /// `B`: lock or unlock the focus box where it is (the long-press on the box).
+    ToggleFocusLock,
+    /// `N`: the level gauges (the LEVEL assist).
+    ToggleLevel,
+    /// `U`: the camera's EV meter (the EV assist).
+    ToggleEvMeter,
+    /// `O`: frame lines and safe areas (the GUIDES assist).
+    ToggleGuides,
 }
 
 /// Where a key goes.
@@ -114,6 +122,10 @@ pub fn route(key: DesktopKey) -> Option<Route> {
             's' => Route::Ui(UiAction::Still),
             'y' => Route::Ui(UiAction::ToggleHandView),
             'j' => Route::Ui(UiAction::ToggleGestures),
+            'b' => Route::Ui(UiAction::ToggleFocusLock),
+            'n' => Route::Ui(UiAction::ToggleLevel),
+            'u' => Route::Ui(UiAction::ToggleEvMeter),
+            'o' => Route::Ui(UiAction::ToggleGuides),
             'v' => Route::GimbalCycle,
             'r' | 't' | 'c' | 'f' | 'x' | '[' | ']' | '0' | '=' | '+' | '-' | '_' | '1'..='6' => {
                 Route::Input(Key::Char(c.to_ascii_lowercase()))
@@ -162,6 +174,8 @@ pub const KEY_HELP: &[(&str, &str)] = &[
     ("K", "Moves"),
     ("A", "Assists"),
     ("Z P L I", "Zebra · Peaking · Cube · Mirror"),
+    ("N U O", "Level · EV meter · Guides"),
+    ("B", "Lock the focus box"),
     ("J", "Gestures on / off"),
     ("Y", "Hand view"),
     ("F11", "Fullscreen"),
@@ -219,6 +233,10 @@ mod tests {
             "F11",
             "y",
             "j",
+            "b",
+            "n",
+            "u",
+            "o",
         ] {
             assert!(routed(name).is_some(), "{name:?} does nothing");
         }
@@ -262,6 +280,23 @@ mod tests {
         assert_eq!(routed("i"), Some(Route::Ui(UiAction::ToggleMirror)));
         assert_eq!(serde_json::to_value(UiAction::Marker).unwrap(), "marker");
         assert!(KEY_HELP.iter().any(|(key, _)| *key == "M"));
+    }
+
+    #[test]
+    fn b_locks_focus_and_n_u_o_show_level_ev_and_guides() {
+        assert_eq!(routed("b"), Some(Route::Ui(UiAction::ToggleFocusLock)));
+        assert_eq!(routed("N"), Some(Route::Ui(UiAction::ToggleLevel)));
+        assert_eq!(routed("u"), Some(Route::Ui(UiAction::ToggleEvMeter)));
+        assert_eq!(routed("o"), Some(Route::Ui(UiAction::ToggleGuides)));
+        assert_eq!(
+            serde_json::to_value(UiAction::ToggleFocusLock).unwrap(),
+            "toggle-focus-lock"
+        );
+        assert_eq!(
+            serde_json::to_value(UiAction::ToggleEvMeter).unwrap(),
+            "toggle-ev-meter"
+        );
+        assert!(KEY_HELP.iter().any(|(key, _)| *key == "B"));
     }
 
     #[test]
