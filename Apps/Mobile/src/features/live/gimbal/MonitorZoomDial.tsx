@@ -1,13 +1,18 @@
-import { useMemo, useRef, useState } from 'react';
+import { ZoomInAreaIcon, ZoomOutAreaIcon } from '@hugeicons/core-free-icons';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useCamera, useCameraSession } from '@/camera';
 import { fonts, radius, spacing, type ThemeColors, useTheme, useThemedStyles } from '@/constants/theme';
-import { FieldLabel, StepperRow } from '../capture/controls';
+import { Icon } from '@/components/icon';
+import { Squircle } from '@/components/squircle';
+import { SMOOTH_ZOOM_SPEEDS, smoothZoomRate, ZOOM_AB_MAX_S, ZOOM_AB_MIN_S, ZOOM_AB_STEP_S, ZoomAB, ZoomPresets } from '@/core/zoom/zoomRamp';
+import { FieldLabel, Hint, ModeBar, StepperRow } from '../capture/controls';
 import { isDigitalZoom, zoomCaption, zoomLabel } from '../format';
 import { haptics } from '../haptics';
 import { ZOOM_RAMP_CHOICES, rampLabel, useZoomPresets } from '../liveUiStore';
-import { cancelZoomRamp, rampZoom, unitToZoom, zoomToUnit } from './zoom';
+import { cancelZoomRamp, rampZoom, runZoomAB, unitToZoom, useZoomRun, zoomToUnit } from './zoom';
+import { useZoomPanel } from './zoomPanelStore';
 
 const THUMB = 22;
 
@@ -96,7 +101,8 @@ export function MonitorZoomDial() {
         <FieldLabel>Presets · hold to save</FieldLabel>
         <View style={styles.presets}>
           {slots.map((slot, i) => {
-            const usable = slot != null && slot <= zoom.max + 0.05;
+            const target = ZoomPresets.target(slots, i, zoom.max);
+            const usable = target != null;
             return (
               <Pressable
                 key={i}
@@ -104,9 +110,9 @@ export function MonitorZoomDial() {
                 accessibilityLabel={slot != null ? `Zoom preset ${i + 1}, ${zoomLabel(slot)}` : `Empty zoom preset ${i + 1}`}
                 accessibilityHint="Hold to save the current zoom here"
                 onPress={() => {
-                  if (!usable || slot == null) return;
+                  if (target == null) return;
                   haptics.selection();
-                  rampZoom(session, Math.min(slot, zoom.max), rampSeconds);
+                  rampZoom(session, target, rampSeconds);
                 }}
                 onLongPress={() => {
                   haptics.medium();
@@ -136,6 +142,189 @@ export function MonitorZoomDial() {
         onMinus={() => setRamp(ZOOM_RAMP_CHOICES[Math.max(0, rampIndex - 1)])}
         onPlus={() => setRamp(ZOOM_RAMP_CHOICES[Math.min(ZOOM_RAMP_CHOICES.length - 1, rampIndex + 1)])}
       />
+      <SmoothZoom />
+      <TimedRamp />
+    </View>
+  );
+}
+
+const SPEED_LABEL = { slow: 'Slow', normal: 'Normal', fast: 'Fast' } as const;
+
+/** Hold W or T to zoom at the chosen speed (the body's continuous zoom); let go to stop. */
+function SmoothZoom() {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
+  const session = useCameraSession();
+  const { speed, setSpeed } = useZoomPanel();
+  const [held, setHeld] = useState<1 | -1 | null>(null);
+  const heldRef = useRef(held);
+  heldRef.current = held;
+  // Closing the panel mid-hold must not leave the lens moving.
+  useEffect(
+    () => () => {
+      if (heldRef.current != null) session.control.zoomBy(0);
+    },
+    [session],
+  );
+  const key = (direction: 1 | -1) => {
+    const on = held === direction;
+    const label = direction > 0 ? 'Zoom in' : 'Zoom out';
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${label}, hold`}
+        onPressIn={() => {
+          cancelZoomRamp();
+          haptics.light();
+          setHeld(direction);
+          session.control.zoomBy(smoothZoomRate(speed, direction));
+        }}
+        onPressOut={() => {
+          setHeld(null);
+          session.control.zoomBy(0);
+        }}
+        style={styles.holdKey}
+      >
+        <Squircle width={52} height={44} radius={14} color={on ? colors.ink : colors.surface}>
+          <Icon icon={direction > 0 ? ZoomInAreaIcon : ZoomOutAreaIcon} size={22} color={on ? colors.inkForeground : colors.foreground} strokeWidth={on ? 2 : 1.7} />
+        </Squircle>
+      </Pressable>
+    );
+  };
+  return (
+    <View style={styles.group}>
+      <FieldLabel>Smooth zoom · hold</FieldLabel>
+      <View style={styles.smoothRow}>
+        {key(-1)}
+        <View style={styles.flex}>
+          <ModeBar
+            accessibilityLabel="Smooth zoom speed"
+            tabs={SMOOTH_ZOOM_SPEEDS.map((s) => SPEED_LABEL[s])}
+            selected={SMOOTH_ZOOM_SPEEDS.indexOf(speed)}
+            onSelect={(i) => setSpeed(SMOOTH_ZOOM_SPEEDS[i])}
+          />
+        </View>
+        {key(1)}
+      </View>
+    </View>
+  );
+}
+
+/** A zoom point of the timed ramp: the slot, its amount, and Set (the current zoom). */
+function RampPoint({ slot, value, disabled }: { slot: 'a' | 'b'; value: number | null; disabled: boolean }) {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
+  const session = useCameraSession();
+  const setPoint = useZoomPanel((s) => s.setPoint);
+  const max = useCamera((s) => s.zoom.max);
+  const name = slot.toUpperCase();
+  const set = value != null;
+  const past = set && value > max + 0.05;
+  return (
+    <View style={[styles.point, disabled && styles.faint]}>
+      <Squircle width={36} height={36} radius={12} color={set ? colors.ink : colors.surface}>
+        <Text style={[styles.slot, set && { color: colors.inkForeground }]}>{name}</Text>
+      </Squircle>
+      <Text numberOfLines={1} style={[styles.pointValue, !set && styles.pointUnset, past && { color: colors.warning }]}>
+        {set ? zoomLabel(value) : 'Not set'}
+      </Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Set zoom ${name} to the current zoom`}
+        disabled={disabled}
+        hitSlop={4}
+        onPress={() => {
+          haptics.medium();
+          setPoint(slot, session.getState().zoom.factor);
+        }}
+        style={({ pressed }) => [styles.setKey, !set && styles.setKeyPrimary, pressed && styles.pressed]}
+      >
+        <Text style={[styles.setLabel, !set && styles.setLabelPrimary]}>{set ? 'Reset' : 'Set'}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+/** Timed ramp: zoom from A to B (or back) over the chosen time, linearly. */
+function TimedRamp() {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(createStyles);
+  const session = useCameraSession();
+  const { a, b, seconds, setSeconds } = useZoomPanel();
+  const run = useZoomRun((s) => s.run);
+  const [error, setError] = useState<string | null>(null);
+  const timed = run != null && run.kind !== 'preset';
+  const ready = a != null && b != null && Math.abs(a - b) >= 0.05;
+  const go = (kind: 'ab' | 'ba') => {
+    haptics.medium();
+    const why = kind === 'ab' ? runZoomAB(session, a, b, seconds, 'ab') : runZoomAB(session, b, a, seconds, 'ba');
+    setError(why);
+  };
+  const runKey = (kind: 'ab' | 'ba') => {
+    const label = kind === 'ab' ? 'A → B' : 'B → A';
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Zoom ${label} over ${ZoomAB.secondsLabel(seconds)}`}
+        accessibilityState={{ disabled: !ready }}
+        disabled={!ready}
+        onPress={() => go(kind)}
+        style={({ pressed }) => [styles.runKey, { backgroundColor: kind === 'ab' ? colors.ink : colors.surface }, !ready && styles.faint, pressed && styles.pressed]}
+      >
+        <Text style={[styles.runLabel, { color: kind === 'ab' ? colors.inkForeground : colors.foreground }]}>{label}</Text>
+      </Pressable>
+    );
+  };
+  return (
+    <View style={styles.group}>
+      <FieldLabel>Timed ramp</FieldLabel>
+      <View style={styles.points}>
+        <RampPoint slot="a" value={a} disabled={timed} />
+        <RampPoint slot="b" value={b} disabled={timed} />
+      </View>
+      <StepperRow
+        title="Time"
+        value={ZoomAB.secondsLabel(seconds)}
+        valueLabel={`Ramp time ${seconds} seconds`}
+        minusLabel="Shorter"
+        plusLabel="Longer"
+        disabled={timed}
+        minusDisabled={seconds <= ZOOM_AB_MIN_S}
+        plusDisabled={seconds >= ZOOM_AB_MAX_S}
+        onMinus={() => setSeconds(seconds - (seconds > 10 ? 1 : ZOOM_AB_STEP_S))}
+        onPlus={() => setSeconds(seconds + (seconds >= 10 ? 1 : ZOOM_AB_STEP_S))}
+      />
+      {timed ? (
+        <View style={styles.progress}>
+          <Text style={styles.progressLabel}>
+            {run.phase === 'approach' ? `To ${run.kind === 'ab' ? 'A' : 'B'}…` : `${run.kind === 'ab' ? 'A → B' : 'B → A'} ${Math.round(run.progress * 100)}%`}
+          </Text>
+          <View style={styles.progressTrack}>
+            <View style={[styles.progressFill, { width: `${Math.round(run.progress * 100)}%` }]} />
+          </View>
+        </View>
+      ) : null}
+      {error && !timed ? <Hint tone="warning">{error}</Hint> : null}
+      <View style={styles.runRow}>
+        {timed ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Stop the zoom ramp"
+            onPress={() => {
+              haptics.heavy();
+              cancelZoomRamp();
+            }}
+            style={({ pressed }) => [styles.runKey, { backgroundColor: colors.dotPink }, pressed && styles.pressed]}
+          >
+            <Text style={[styles.runLabel, { color: '#ffffff' }]}>Stop</Text>
+          </Pressable>
+        ) : (
+          <>
+            {runKey('ab')}
+            {runKey('ba')}
+          </>
+        )}
+      </View>
     </View>
   );
 }
@@ -178,5 +367,32 @@ function createStyles(colors: ThemeColors) {
     presetLabelEmpty: { color: colors.mutedForeground },
     faint: { opacity: 0.4 },
     pressed: { opacity: 0.7 },
+    flex: { flex: 1, minWidth: 0 },
+    smoothRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm },
+    holdKey: { minWidth: 52, minHeight: 44, alignItems: 'center' as const, justifyContent: 'center' as const },
+    points: { gap: spacing.xs },
+    point: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm + 2, minHeight: 44 },
+    slot: { fontFamily: fonts.bold, fontSize: 14, color: colors.foreground },
+    pointValue: { flex: 1, fontFamily: fonts.semibold, fontSize: 15, color: colors.foreground, fontVariant: ['tabular-nums' as const] },
+    pointUnset: { color: colors.mutedForeground, fontFamily: fonts.medium },
+    setKey: {
+      minWidth: 64,
+      height: 36,
+      paddingHorizontal: 12,
+      borderRadius: 12,
+      alignItems: 'center' as const,
+      justifyContent: 'center' as const,
+      backgroundColor: colors.surface,
+    },
+    setKeyPrimary: { backgroundColor: colors.ink },
+    setLabel: { fontFamily: fonts.semibold, fontSize: 13, color: colors.foreground },
+    setLabelPrimary: { color: colors.inkForeground },
+    runRow: { flexDirection: 'row' as const, gap: spacing.sm },
+    runKey: { flex: 1, minHeight: 48, borderRadius: radius.md, alignItems: 'center' as const, justifyContent: 'center' as const },
+    runLabel: { fontFamily: fonts.semibold, fontSize: 15 },
+    progress: { gap: 6 },
+    progressLabel: { fontFamily: fonts.medium, fontSize: 13, color: colors.mutedForeground, fontVariant: ['tabular-nums' as const] },
+    progressTrack: { height: 4, borderRadius: 2, backgroundColor: colors.surfaceStrong, overflow: 'hidden' as const },
+    progressFill: { height: 4, borderRadius: 2, backgroundColor: colors.primary },
   };
 }

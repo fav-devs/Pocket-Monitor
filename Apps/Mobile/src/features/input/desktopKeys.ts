@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { toggleHandView } from '@/camera/desktop/gestures';
 import { controlKey, type DesktopKeyAction } from '@/camera/desktop/input';
 import { invoke } from '@/camera/desktop/tauri';
+import { cancelZoomRamp } from '@/features/live/gimbal/zoom';
 import { useLiveUi } from '@/features/live/liveUiStore';
 import { requestMarker } from '@/features/markers/bridge';
 import type { LiveInputActions } from './actions';
@@ -10,6 +11,7 @@ import type { LiveInputActions } from './actions';
 export const KEY_HEARTBEAT_MS = 100;
 
 const ARROWS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
+const ZOOM_KEYS = new Set(['+', '=', '-', '_', '0']);
 /** Keys the web view would otherwise act on itself (focus, scroll, browser fullscreen). */
 const SWALLOW = new Set([' ', 'Tab', 'F11', ...ARROWS]);
 /** Every key the desktop viewfinder listens for (`pm_controller::keys`). */
@@ -128,6 +130,8 @@ export function attachDesktopKeys(getActions: () => LiveInputActions): () => voi
     const k = e.key;
     if (!isDesktopKey(k)) return;
     if (SWALLOW.has(k)) e.preventDefault();
+    // +/- and 0 zoom in Rust; a zoom panel ramp in flight stops where it is.
+    if (ZOOM_KEYS.has(k)) cancelZoomRamp();
     if (ARROWS.has(k)) {
       if (held.has(k)) return;
       held.add(k);
