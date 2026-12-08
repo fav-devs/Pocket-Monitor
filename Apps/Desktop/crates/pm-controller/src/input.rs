@@ -22,7 +22,9 @@ use serde::Serialize;
 use crate::gesture::{Gesture, GestureAction, GestureMap};
 use crate::gimbal::{zoom_trigger_step, DriveSource, GimbalDrive, StickSend};
 use crate::hand::Control as HandControl;
-use crate::moves::{can_send, MoveEngine, Program, Waypoint, MAX_DURATION, MIN_DURATION};
+use crate::moves::{
+    can_send, MoveEngine, NativePitchWire, Program, Waypoint, MAX_DURATION, MIN_DURATION,
+};
 use crate::pad::{PadAction, PadButton, REST as PAD_REST};
 use crate::prefs::Prefs;
 use crate::presets::{self, Presets, RECALL_SECONDS};
@@ -150,7 +152,9 @@ pub struct LiveInput {
     attitude_at: f64,
     presets: Presets,
     preset_cursor: Option<usize>,
-    preset_followup: Option<(Waypoint, f64, f64)>,
+    /// The second half of a far recall: target, seconds, when it is due, and the native
+    /// pitch reference of the recall.
+    preset_followup: Option<(Waypoint, f64, f64, f64)>,
     presets_path: Option<PathBuf>,
     /// What each webcam gesture does (`desktop-app-v1.txt`, the home screen's map).
     gesture_map: GestureMap,
@@ -364,6 +368,27 @@ impl LiveInput {
     /// The body's live pose, when it has reported one.
     pub fn live_pose(&self) -> Option<Waypoint> {
         Waypoint::from_status(&self.status)
+    }
+
+    /// How the body reads a native pitch target: continuous for the Pocket 3's 49-byte
+    /// attitude, wrapped ±180° for every other layout.
+    pub fn pitch_wire(&self) -> NativePitchWire {
+        NativePitchWire::from_status(&self.status)
+    }
+
+    /// `target` on the body's wire, beside `reference`, as a timed target. `None` when
+    /// the live or reference pitch is implausible for it.
+    fn wired_target(
+        &self,
+        target: &Waypoint,
+        reference: f64,
+        live: &Waypoint,
+        seconds: f64,
+    ) -> Option<Command> {
+        let wire = self.pitch_wire();
+        target
+            .on_wire(wire, reference, live)
+            .map(|sent| sent.timed_target_on(seconds, wire))
     }
 
     // ── Keys ──────────────────────────────────────────────────────────────────
@@ -874,7 +899,7 @@ impl LiveInput {
         if let Some(engine) = self.engine.as_mut() {
             let output = engine.resume(live);
             if let Some((target, duration)) = output.target {
-                out.push(target.timed_target(duration));
+                out.push(target.timed_target_on(duration, engine.wire()));
             }
             if output.stop {
                 out.push(Command::GimbalTimedStop);
@@ -899,7 +924,8 @@ impl LiveInput {
                 self.notice("NO GIMBAL ATTITUDE YET", "warning");
                 return out;
             };
-            match MoveEngine::start(&self.program, live) {
+            let wire = NativePitchWire::from_status(&self.status);
+            match MoveEngine::start_on(&self.program, live, wire) {
                 Ok(engine) => {
                     self.engine = Some(engine);
                     self.move_ticked_at = now;
@@ -935,7 +961,7 @@ impl LiveInput {
         // The 40 ms late rule is the engine's; this thread ticks at 100 Hz to keep it.
         let output = engine.tick(dt.min(0.12), live, age);
         if let Some((target, duration)) = output.target {
-            out.push(target.timed_target(duration));
+            out.push(target.timed_target_on(duration, engine.wire()));
         }
         if output.stop {
             out.push(Command::GimbalTimedStop);
@@ -1005,17 +1031,31 @@ impl LiveInput {
         let mut out = self.move_stop();
         self.preset_followup = None;
         let seconds = self.presets.seconds;
+        // On the Pocket 3's continuous wire every target goes beside the pitch the body
+        // reported at the recall; on the wrapped wire the bytes are as they always were.
+        let reference = live.native_pitch;
         if can_send(&live, &target) {
-            out.push(target.timed_target(seconds));
+            let Some(command) = self.wired_target(&target, reference, &live, seconds) else {
+                self.notice("PRESET CANNOT BE REACHED", "warning");
+                return out;
+            };
+            out.push(command);
         } else if live.is_reachable() && target.is_reachable() {
             let middle = live.lerp(&target, 0.5);
             let half = (seconds / 2.0).max(0.3);
-            if !(can_send(&live, &middle) && can_send(&middle, &target)) {
+            let routed = can_send(&live, &middle)
+                && can_send(&middle, &target)
+                && self
+                    .pitch_wire()
+                    .target(target.native_pitch, reference)
+                    .is_some();
+            let first = self.wired_target(&middle, reference, &live, half);
+            let (true, Some(first)) = (routed, first) else {
                 self.notice("PRESET CANNOT BE REACHED", "warning");
                 return out;
-            }
-            out.push(middle.timed_target(half));
-            self.preset_followup = Some((target, half, now + half + 0.3));
+            };
+            out.push(first);
+            self.preset_followup = Some((target, half, now + half + 0.3, reference));
         } else {
             self.notice("PRESET CANNOT BE REACHED", "warning");
             return out;
@@ -1026,7 +1066,7 @@ impl LiveInput {
     }
 
     fn preset_followup_tick(&mut self, now: f64) -> Vec<Command> {
-        let Some((target, seconds, due)) = self.preset_followup else {
+        let Some((target, seconds, due, reference)) = self.preset_followup else {
             return Vec::new();
         };
         if now < due {
@@ -1034,7 +1074,10 @@ impl LiveInput {
         }
         self.preset_followup = None;
         match self.live_pose() {
-            Some(live) if can_send(&live, &target) => vec![target.timed_target(seconds)],
+            Some(live) if can_send(&live, &target) => self
+                .wired_target(&target, reference, &live, seconds)
+                .into_iter()
+                .collect(),
             _ => Vec::new(),
         }
     }

@@ -15,6 +15,7 @@ use opc_core_sys::OpcWatchdogSnapshot;
 pub struct FeedHealth {
     last_video_packet: Option<f64>,
     last_access_unit: Option<f64>,
+    last_irap: Option<f64>,
     last_decoded_frame: Option<f64>,
     last_status: Option<f64>,
     last_enable: Option<f64>,
@@ -49,6 +50,12 @@ impl FeedHealth {
     pub fn note_access_unit(&mut self, now: f64) {
         self.last_access_unit = Some(now);
         self.has_format = true;
+    }
+
+    /// An access unit carrying an IRAP / IDR slice arrived ([`crate::IrapProbe`]). One
+    /// newer than the last enable tells the watchdog that enable was answered.
+    pub fn note_irap(&mut self, now: f64) {
+        self.last_irap = Some(now);
     }
 
     /// A picture actually reached the screen, which is not the same as one arriving.
@@ -123,6 +130,7 @@ impl FeedHealth {
     pub fn note_datalink_rebuilt(&mut self, now: f64) {
         self.last_video_packet = None;
         self.last_access_unit = None;
+        self.last_irap = None;
         self.last_decoded_frame = None;
         self.note_rebuild(now);
     }
@@ -149,6 +157,7 @@ impl FeedHealth {
             seconds_since_zoom_set: Self::age(now, self.last_zoom_set),
             seconds_since_gimbal_throw: Self::age(now, self.last_gimbal_throw),
             seconds_since_camera_set: Self::age(now, self.last_camera_set),
+            seconds_since_last_irap: Self::age(now, self.last_irap),
             flow_healthy: i32::from(self.flow_healthy),
             path_ready: i32::from(self.path_ready),
             has_format: i32::from(self.has_format),
@@ -228,6 +237,20 @@ mod tests {
         // that froze, so this has to survive the rebuild.
         assert_eq!(snapshot.saw_picture, 1);
         assert_eq!(snapshot.had_video, 1);
+    }
+
+    #[test]
+    fn the_last_irap_is_aged_and_forgotten_with_the_feed() {
+        let mut health = FeedHealth::new();
+        assert!(health.snapshot(1.0, true).seconds_since_last_irap < 0.0);
+        health.note_enable(10.0);
+        health.note_irap(10.5);
+        let snapshot = health.snapshot(12.0, true);
+        assert_eq!(snapshot.seconds_since_last_irap, 1.5);
+        // Newer than the enable: the watchdog reads that enable as answered.
+        assert!(snapshot.seconds_since_last_irap < snapshot.seconds_since_last_enable);
+        health.note_datalink_rebuilt(13.0);
+        assert!(health.snapshot(14.0, true).seconds_since_last_irap < 0.0);
     }
 
     #[test]

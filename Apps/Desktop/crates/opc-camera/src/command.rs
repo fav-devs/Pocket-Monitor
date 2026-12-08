@@ -169,11 +169,13 @@ pub enum Command {
     PlaybackSpecial(u8),
     /// `0x04/0x14` absolute timed target: yaw and native pitch in 0.1°, duration in
     /// tenths of a second. The core refuses one outside the reach or the 0.1–25.5 s
-    /// window.
+    /// window. `continuous_pitch` is the native pitch convention of the 49-byte
+    /// attitude layout: the target is beside its reference and may pass ±180°.
     GimbalTimedTarget {
         yaw_tenth: i32,
         native_pitch_tenth: i32,
         duration_tenths: u8,
+        continuous_pitch: bool,
     },
 
     // Reads.
@@ -384,9 +386,15 @@ impl Command {
                 yaw_tenth,
                 native_pitch_tenth,
                 duration_tenths,
+                continuous_pitch,
             } => (
                 sys::OPC_CAM_GIMBAL_TIMED_TARGET,
-                ints(&[yaw_tenth, native_pitch_tenth, i32::from(duration_tenths)]),
+                ints(&[
+                    yaw_tenth,
+                    native_pitch_tenth,
+                    i32::from(duration_tenths),
+                    i32::from(continuous_pitch),
+                ]),
                 vec![],
             ),
         }

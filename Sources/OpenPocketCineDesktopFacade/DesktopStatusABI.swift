@@ -16,6 +16,8 @@ private final class StatusBox {
     var gimbalPitchTenth: Int16?
     var gimbalNativePitchTenth: Int16?
     var gimbalAttitudeSeq: Int32 = 0
+    /// Byte length of that push: the layout, which names the native pitch convention.
+    var gimbalAttitudeLength: Int32 = 0
 }
 
 private func statusBox(_ handle: UnsafeMutableRawPointer?) -> StatusBox? {
@@ -59,6 +61,7 @@ func opc_status_apply_frame(
         box.gimbalYawTenth = yaw
         box.gimbalPitchTenth = pitch
         box.gimbalNativePitchTenth = Int16(bitPattern: UInt16(body[0]) | (UInt16(body[1]) << 8))
+        box.gimbalAttitudeLength = Int32(clamping: body.count)
         box.gimbalAttitudeSeq &+= 1
         if box.gimbalAttitudeSeq == 0 { box.gimbalAttitudeSeq = 1 }
     }
@@ -123,6 +126,7 @@ func opc_status_read(
     out.pointee.gimbal_pitch_tenth = box.gimbalPitchTenth.map { Int32($0) } ?? 0
     out.pointee.gimbal_native_pitch_tenth = box.gimbalNativePitchTenth.map { Int32($0) } ?? 0
     out.pointee.gimbal_attitude_seq = box.gimbalAttitudeSeq
+    out.pointee.gimbal_attitude_length = box.gimbalAttitudeLength
 
     let cap = Int(OPC_STATUS_LIST_CAP)
     let shutters = withUnsafeMutablePointer(to: &out.pointee.available_shutter) {

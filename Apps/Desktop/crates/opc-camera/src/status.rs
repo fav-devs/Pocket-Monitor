@@ -66,6 +66,10 @@ pub struct Status {
     pub gimbal_native_pitch_tenth: Option<i16>,
     /// Counts attitude pushes, so a shell can tell a fresh reading from a held one.
     pub gimbal_attitude_seq: u32,
+    /// Byte length of the last attitude push: the layout, which names how the gimbal
+    /// reads a native pitch target. 49 is the Pocket 3's compact layout on current
+    /// firmware (continuous native pitch); anything else keeps the wrapped ±180 wire.
+    pub gimbal_attitude_length: Option<u16>,
     /// Audio DSP `@2` as the core reads it: wind `0x18` off / `0x1A` on; directional
     /// `0xDA` all / `0x3A` front / `0xBA` front+back.
     pub wind_nr: Option<u8>,
@@ -277,6 +281,8 @@ impl StatusDecoder {
             gimbal_native_pitch_tenth: (raw.gimbal_attitude_seq > 0)
                 .then_some(raw.gimbal_native_pitch_tenth as i16),
             gimbal_attitude_seq: raw.gimbal_attitude_seq.max(0) as u32,
+            gimbal_attitude_length: (raw.gimbal_attitude_seq > 0 && raw.gimbal_attitude_length > 0)
+                .then(|| u16::try_from(raw.gimbal_attitude_length).unwrap_or(u16::MAX)),
             zoom_hundredths: optional(raw.zoom_hundredths),
             wind_nr: optional_byte(raw.wind_nr),
             directional_audio: optional_byte(raw.directional_audio),

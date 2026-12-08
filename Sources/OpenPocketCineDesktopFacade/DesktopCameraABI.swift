@@ -232,10 +232,13 @@ private func cameraFrame(kind: Int32, seq: UInt16, arguments: Arguments) -> Duml
         return Commands.pocket3PlaybackEntry(step: arguments.int(0), seq: seq)
     case OPC_CAM_GIMBAL_TIMED_TARGET:
         // Tenths on the wire in, degrees and seconds to the builder, which holds the
-        // reach and duration rules and answers nil for anything outside them.
+        // reach and duration rules and answers nil for anything outside them. A non-zero
+        // fourth argument is the continuous native pitch wire of the 49-byte attitude layout
+        // (`GimbalNativePitchWire`); a shell that omits it keeps the ±180° range.
         return Commands.gimbalTimedTarget(
             yawDeg: Double(arguments.int(0)) / 10, nativePitchDeg: Double(arguments.int(1)) / 10,
-            duration: Double(arguments.int(2)) / 10, seq: seq)
+            duration: Double(arguments.int(2)) / 10, seq: seq,
+            nativePitch: arguments.int(3) != 0 ? .continuous : .wrapped)
 
     case OPC_CAM_TAP_FOCUS_PREPARE:
         return Commands.tapFocusPrepare(seq: seq)

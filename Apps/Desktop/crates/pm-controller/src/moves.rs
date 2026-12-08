@@ -82,22 +82,138 @@ impl Waypoint {
         (other.yaw - self.yaw).hypot(other.pitch - self.pitch)
     }
 
+    /// The straight line between two poses. Native pitch follows its own short way
+    /// between the two native pitches, as the core's `GimbalMoveEngine.lerp` does: it falls
+    /// as display tilt rises, so adding the display delta would send a midpoint the wrong
+    /// way.
     pub fn lerp(&self, to: &Self, u: f64) -> Self {
         let t = u.clamp(0.0, 1.0);
-        let pitch_delta = to.pitch - self.pitch;
+        let native_delta = wrap_angle(to.native_pitch - self.native_pitch);
         Self {
             yaw: self.yaw + (to.yaw - self.yaw) * t,
-            pitch: self.pitch + pitch_delta * t,
-            native_pitch: wrap_angle(self.native_pitch + pitch_delta * t),
+            pitch: self.pitch + (to.pitch - self.pitch) * t,
+            native_pitch: wrap_angle(self.native_pitch + native_delta * t),
         }
     }
 
-    /// The wire form: tenths, and the duration in tenths of a second.
+    /// The wire form: tenths, and the duration in tenths of a second, on the wrapped
+    /// ±180° native pitch wire every layout but the Pocket 3's compact one reads.
     pub fn timed_target(&self, duration: f64) -> Command {
+        self.timed_target_on(duration, NativePitchWire::Wrapped)
+    }
+
+    /// The wire form for a body that reads native pitch the `wire` way. The target's
+    /// native pitch must already be in that convention ([`Self::on_wire`]).
+    pub fn timed_target_on(&self, duration: f64, wire: NativePitchWire) -> Command {
         Command::GimbalTimedTarget {
             yaw_tenth: (self.yaw * 10.0).round() as i32,
             native_pitch_tenth: (self.native_pitch * 10.0).round() as i32,
             duration_tenths: ((duration * 10.0).round() as i64).clamp(1, 255) as u8,
+            continuous_pitch: wire == NativePitchWire::Continuous,
+        }
+    }
+
+    /// This target as a body on `wire` takes it while it reports `live`. `reference` is
+    /// the reported native pitch the target is relative to: the pose at Start for a take,
+    /// the pose at the recall for a preset. On the wrapped wire the target is unchanged.
+    /// `None` stops the move: a reference or live pitch out of range, or a target farther
+    /// than [`NativePitchWire::MAX_OFFSET_DEG`] from either.
+    pub fn on_wire(&self, wire: NativePitchWire, reference: f64, live: &Self) -> Option<Self> {
+        let around = wire.target(self.native_pitch, reference)?;
+        let native_pitch = wire.wire_deg(around, live.native_pitch)?;
+        Some(Self {
+            native_pitch,
+            ..*self
+        })
+    }
+}
+
+/// How the gimbal reads the native pitch of a `0x04/0x14` absolute target, per
+/// `0x04/0x05` attitude layout. Native pitch is about 180° at level, so small tilts cross
+/// the ±180° wrap of the reported value.
+///
+/// Transcribed from OpenCine `GimbalNativePitchWire` (`f1e46d00`, OpenPocketCine#621):
+/// the 50-byte layout (and the desktop's other accepted lengths) keeps the wrapped wire
+/// and its bytes; the Pocket 3's 49-byte compact layout drives straight to the number it
+/// is sent, so a target is sent continuous beside its reference instead of wrapped to the
+/// far side (a +174.4° reference looking down 9° is +183.4°, not −176.6°, which sent the
+/// gimbal the long way into its limit).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NativePitchWire {
+    /// Targets go out in ±180°; this firmware turns the short way across the wrap.
+    #[default]
+    Wrapped,
+    /// This firmware drives straight to the number it is sent.
+    Continuous,
+}
+
+impl NativePitchWire {
+    /// The Pocket 3's compact attitude layout on current firmware.
+    pub const COMPACT_ATTITUDE_LENGTH: u16 = 49;
+    /// The farthest a native target may sit from its reference or the live pitch: the
+    /// tilt reach, as native pitch moves 1° per 1° of display tilt. Under half a turn, so
+    /// the continuous value is unambiguous.
+    pub const MAX_OFFSET_DEG: f64 = TILT_MAX - TILT_MIN;
+
+    /// The convention of a body whose last attitude push was `length` bytes. Unknown
+    /// (no push yet) and every length but the compact one keep the wrapped wire.
+    pub fn for_attitude_length(length: Option<u16>) -> Self {
+        if length == Some(Self::COMPACT_ATTITUDE_LENGTH) {
+            Self::Continuous
+        } else {
+            Self::Wrapped
+        }
+    }
+
+    pub fn from_status(status: &Status) -> Self {
+        Self::for_attitude_length(status.gimbal_attitude_length)
+    }
+
+    /// Native pitch values the wire accepts in this convention.
+    pub fn range(self) -> std::ops::RangeInclusive<f64> {
+        match self {
+            Self::Wrapped => -180.0..=180.0,
+            Self::Continuous => (-180.0 - Self::MAX_OFFSET_DEG)..=(180.0 + Self::MAX_OFFSET_DEG),
+        }
+    }
+
+    /// `target` expressed beside `reference`, a reported native pitch. The wrapped wire
+    /// keeps it as is. `None` when the reference is outside ±180° or the offset exceeds
+    /// [`Self::MAX_OFFSET_DEG`].
+    pub fn target(self, target: f64, reference: f64) -> Option<f64> {
+        if !target.is_finite() || !reference.is_finite() {
+            return None;
+        }
+        match self {
+            Self::Wrapped => Some(target),
+            Self::Continuous => {
+                if !(-180.0..=180.0).contains(&reference) {
+                    return None;
+                }
+                let offset = wrap_angle(target - reference);
+                (offset.abs() <= Self::MAX_OFFSET_DEG).then_some(reference + offset)
+            }
+        }
+    }
+
+    /// The native pitch to send for `target` while the gimbal reports `live`. The wrapped
+    /// wire folds a continuous target back into ±180°, so its bytes match a wrapped one.
+    /// The continuous wire sends the target as is when it lies within
+    /// [`Self::MAX_OFFSET_DEG`] of `live`.
+    pub fn wire_deg(self, target: f64, live: f64) -> Option<f64> {
+        if !target.is_finite() || !live.is_finite() {
+            return None;
+        }
+        match self {
+            Self::Wrapped => Some(if (-180.0..=180.0).contains(&target) {
+                target
+            } else {
+                wrap_angle(target)
+            }),
+            Self::Continuous => ((-180.0..=180.0).contains(&live)
+                && self.range().contains(&target)
+                && wrap_angle(target - live).abs() <= Self::MAX_OFFSET_DEG)
+                .then_some(target),
         }
     }
 }
@@ -335,11 +451,27 @@ pub struct MoveEngine {
     final_sent: bool,
     /// Leg (or curve) time at the pause.
     paused_at: f64,
+    /// How the body reads native pitch, and the reported native pitch at Start that every
+    /// target of the take is sent beside.
+    wire: NativePitchWire,
+    reference: f64,
 }
 
 impl MoveEngine {
-    /// Plans the take from the body's live pose. An error is the operator's message.
+    /// Plans the take from the body's live pose on the wrapped native pitch wire. An
+    /// error is the operator's message.
     pub fn start(program: &Program, live: Waypoint) -> Result<Self, String> {
+        Self::start_on(program, live, NativePitchWire::Wrapped)
+    }
+
+    /// Plans the take for a body that reads native pitch the `wire` way
+    /// ([`NativePitchWire::from_status`]). Targets are planned as before and sent beside
+    /// the native pitch the body reported at Start.
+    pub fn start_on(
+        program: &Program,
+        live: Waypoint,
+        wire: NativePitchWire,
+    ) -> Result<Self, String> {
         let (Some(a), Some(b)) = (program.a, program.b) else {
             return Err("Set A and B before running".to_string());
         };
@@ -405,7 +537,15 @@ impl MoveEngine {
             next_curve_at: 0.0,
             final_sent: false,
             paused_at: 0.0,
+            wire,
+            reference: live.native_pitch,
         })
+    }
+
+    /// The native pitch convention the take's targets are in; the shell encodes them
+    /// with it ([`Waypoint::timed_target_on`]).
+    pub fn wire(&self) -> NativePitchWire {
+        self.wire
     }
 
     pub fn is_running(&self) -> bool {
@@ -565,6 +705,9 @@ impl MoveEngine {
         if !can_send(live, &target) {
             return Err("Target would cross the gimbal's missing sector".to_string());
         }
+        let Some(target) = target.on_wire(self.wire, self.reference, live) else {
+            return Err("Move interrupted — gimbal pitch out of reach".to_string());
+        };
         Ok(Output {
             target: Some((target, duration)),
             stop: false,
@@ -1003,8 +1146,192 @@ mod tests {
             Command::GimbalTimedTarget {
                 yaw_tenth: 123,
                 native_pitch_tenth: -50,
-                duration_tenths: 20
+                duration_tenths: 20,
+                continuous_pitch: false,
             }
+        );
+    }
+
+    // OpenCine `f1e46d00` (OpenPocketCine#621): the Pocket 3's 49-byte attitude reads
+    // continuous native pitch. Vectors from upstream `GimbalAttitudeLayoutTests`.
+
+    fn near(value: Option<f64>, expected: f64) -> bool {
+        value.is_some_and(|v| (v - expected).abs() < 1e-9)
+    }
+
+    fn native_tenths(command: &Command) -> i32 {
+        match command {
+            Command::GimbalTimedTarget {
+                native_pitch_tenth, ..
+            } => *native_pitch_tenth,
+            other => panic!("not a timed target: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn only_the_compact_attitude_reads_continuous_native_pitch() {
+        let wire = NativePitchWire::for_attitude_length;
+        assert_eq!(wire(Some(49)), NativePitchWire::Continuous);
+        for other in [None, Some(50), Some(22), Some(48), Some(64)] {
+            assert_eq!(wire(other), NativePitchWire::Wrapped, "{other:?}");
+        }
+        let status = Status {
+            gimbal_attitude_length: Some(49),
+            ..Status::default()
+        };
+        assert_eq!(
+            NativePitchWire::from_status(&status),
+            NativePitchWire::Continuous
+        );
+        assert_eq!(NativePitchWire::MAX_OFFSET_DEG, 114.0);
+    }
+
+    #[test]
+    fn continuous_targets_stop_when_the_reference_or_live_pose_is_implausible() {
+        let wire = NativePitchWire::Continuous;
+        assert!(near(wire.target(-176.6, 174.4), 183.4));
+        assert!(near(wire.target(169.4, 174.4), 169.4));
+        assert!(near(wire.target(-178.3, 174.4), 181.7));
+        assert_eq!(wire.target(0.0, 174.4), None, "outside the reach");
+        assert_eq!(
+            wire.target(10.0, 190.0),
+            None,
+            "a reference is a reported pitch"
+        );
+        assert_eq!(wire.target(10.0, f64::NAN), None);
+        assert!(near(wire.wire_deg(183.4, -178.3), 183.4));
+        assert_eq!(
+            wire.wire_deg(183.4, 20.0),
+            None,
+            "the gimbal is not near it"
+        );
+        assert_eq!(wire.wire_deg(183.4, 200.0), None);
+        assert_eq!(wire.wire_deg(400.0, 179.0), None);
+        let wrapped = NativePitchWire::Wrapped;
+        assert_eq!(
+            wrapped.wire_deg(183.4, 174.4).map(|v| (v * 10.0).round()),
+            Some(-1766.0)
+        );
+        assert_eq!(wrapped.target(-176.6, 174.4), Some(-176.6));
+    }
+
+    #[test]
+    fn programmed_targets_are_sent_beside_the_start_reference() {
+        let start = Waypoint {
+            yaw: 0.0,
+            pitch: 5.6,
+            native_pitch: 174.4,
+        };
+        // Upstream plans B's native pitch from the live pose: 174.4 + 15.6 wraps to -170.
+        let b = Waypoint {
+            yaw: 30.0,
+            pitch: -10.0,
+            native_pitch: -170.0,
+        };
+        let mid = start.lerp(&b, 0.5);
+        assert!(near(Some(mid.native_pitch), -177.8), "{mid:?}");
+        for (target, continuous, wrapped) in [(b, 1900, -1700), (mid, 1822, -1778)] {
+            let sent = target
+                .on_wire(NativePitchWire::Continuous, 174.4, &start)
+                .unwrap();
+            let command = sent.timed_target_on(2.0, NativePitchWire::Continuous);
+            assert_eq!(native_tenths(&command), continuous);
+            assert!(matches!(
+                command,
+                Command::GimbalTimedTarget {
+                    continuous_pitch: true,
+                    ..
+                }
+            ));
+            let same = target
+                .on_wire(NativePitchWire::Wrapped, 174.4, &start)
+                .unwrap();
+            assert_eq!(native_tenths(&same.timed_target(2.0)), wrapped);
+            assert_eq!(
+                same.timed_target(2.0),
+                target.timed_target(2.0),
+                "unchanged"
+            );
+        }
+        assert_eq!(b.on_wire(NativePitchWire::Continuous, 250.0, &start), None);
+    }
+
+    /// A take near the wrap on the compact layout: every target stays on the Start side,
+    /// even after the body has crossed and reports the other sign.
+    #[test]
+    fn a_compact_take_keeps_native_pitch_on_the_start_side() {
+        let a = Waypoint {
+            yaw: 0.0,
+            pitch: 5.6,
+            native_pitch: 174.4,
+        };
+        let b = Waypoint {
+            yaw: 30.0,
+            pitch: -10.0,
+            native_pitch: -170.0,
+        };
+        let mut engine =
+            MoveEngine::start_on(&program(a, b, None, 4.0), a, NativePitchWire::Continuous)
+                .unwrap();
+        assert_eq!(engine.wire(), NativePitchWire::Continuous);
+        let mut live = a;
+        let mut sent = Vec::new();
+        let mut t = 0.0;
+        while t < 10.0 && engine.is_running() {
+            let out = engine.tick(0.04, Some(live), 0.05);
+            if let Some((target, _)) = out.target {
+                sent.push(target.native_pitch);
+                // The body lands there and reports it wrapped, as attitude does.
+                live = Waypoint {
+                    native_pitch: wrap_angle(target.native_pitch),
+                    ..target
+                };
+            }
+            t += 0.04;
+        }
+        assert!(engine.failure().is_none(), "{:?}", engine.failure());
+        assert!(near(sent.last().copied(), 190.0), "{sent:?}");
+        assert!(sent.iter().all(|native| *native > 0.0), "{sent:?}");
+
+        // The same take on the wrapped wire sends the bytes it always did.
+        let mut engine = MoveEngine::start(&program(a, b, None, 4.0), a).unwrap();
+        let sent = run(&mut engine, a, 10.0);
+        assert_eq!(sent.last().unwrap().0, b);
+    }
+
+    #[test]
+    fn a_compact_take_stops_on_implausible_live_pitch() {
+        let a = Waypoint {
+            yaw: 0.0,
+            pitch: 5.6,
+            native_pitch: 174.4,
+        };
+        let b = Waypoint {
+            yaw: 30.0,
+            pitch: -10.0,
+            native_pitch: -170.0,
+        };
+        let mut engine =
+            MoveEngine::start_on(&program(a, b, None, 4.0), a, NativePitchWire::Continuous)
+                .unwrap();
+        // Held at A for the hold, then the body reports native 0° at the leg's start.
+        let mut t = 0.0;
+        while t < HOLD_SECONDS + 0.2 && engine.is_running() {
+            let live = if t < HOLD_SECONDS - 0.1 {
+                a
+            } else {
+                Waypoint {
+                    native_pitch: 0.0,
+                    ..a
+                }
+            };
+            let out = engine.tick(0.04, Some(live), 0.05);
+            assert!(out.target.is_none(), "{out:?}");
+            t += 0.04;
+        }
+        assert_eq!(
+            engine.failure(),
+            Some("Move interrupted — gimbal pitch out of reach")
         );
     }
 

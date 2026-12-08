@@ -42,4 +42,16 @@ struct DesktopAbiLayoutTests {
         #expect(MemoryLayout<OpcRelayFocusPoint>.size == 8)
         #expect(MemoryLayout<OpcRelayProtocolInfo>.size == 112)
     }
+
+    /// The numbers `opc-core-sys`'s layout tests assert for the status and watchdog records.
+    @Test
+    func statusAndWatchdogLayoutIsStable() {
+        #expect(MemoryLayout<OpcCameraStatus>.size == 956)
+        #expect(MemoryLayout<OpcCameraStatus>.offset(of: \.gimbal_attitude_length) == 952)
+        #expect(MemoryLayout<OpcWatchdogSnapshot>.size == 144)
+        #expect(MemoryLayout<OpcWatchdogSnapshot>.alignment == 8)
+        #expect(MemoryLayout<OpcWatchdogSnapshot>.offset(of: \.seconds_since_last_irap) == 96)
+        #expect(MemoryLayout<OpcWatchdogSnapshot>.offset(of: \.flow_healthy) == 104)
+        #expect(MemoryLayout<OpcWatchdogSnapshot>.offset(of: \.repair_blocked) == 140)
+    }
 }

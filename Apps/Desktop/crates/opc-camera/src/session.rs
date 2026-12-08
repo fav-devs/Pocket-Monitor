@@ -14,6 +14,7 @@ use crate::command;
 use crate::command::CommandContext;
 use crate::depacketizer::Depacketizer;
 use crate::health::FeedHealth;
+use crate::irap::IrapProbe;
 use crate::mailbox::SetOutcome;
 use crate::packed::DumlFrame;
 use crate::sequence::{Outgoing, Phase, Sequencer};
@@ -135,6 +136,8 @@ pub struct CameraSession {
     sequencer: Sequencer,
     pump: AckPump,
     depacketizer: Depacketizer,
+    /// Reads each access unit for an IRAP, for the watchdog's `secondsSinceLastIrap`.
+    irap: IrapProbe,
     health: FeedHealth,
     watchdog: Watchdog,
     /// A pending enable after the subscription writes have reached the camera.
@@ -193,6 +196,7 @@ impl CameraSession {
             sequencer: new_sequencer(0.0),
             pump: AckPump::new(base_seq),
             depacketizer: Depacketizer::new(),
+            irap: IrapProbe::new(),
             health: FeedHealth::new(),
             watchdog: Watchdog::new(),
             enable_not_before: None,
@@ -267,6 +271,7 @@ impl CameraSession {
         self.sequencer = new_sequencer(now);
         self.pump = AckPump::new(self.base_seq);
         self.depacketizer.reset();
+        self.irap.reset();
         self.enable_not_before = None;
         self.last_app_presence = None;
         self.health.note_datalink_rebuilt(now);
@@ -669,6 +674,9 @@ impl CameraSession {
                 if let Some(unit) = self.depacketizer.feed(datagram) {
                     self.diagnostic_access_units = self.diagnostic_access_units.saturating_add(1);
                     self.health.note_access_unit(now);
+                    if self.irap.is_irap(&unit) {
+                        self.health.note_irap(now);
+                    }
                     events.push(SessionEvent::Picture(unit));
                 }
             }

@@ -2012,7 +2012,8 @@ fn presets_are_saved_from_the_live_pose_and_recalled_by_key_or_swipe() {
         [Command::GimbalTimedTarget {
             yaw_tenth: 100,
             native_pitch_tenth: 0,
-            duration_tenths: 40
+            duration_tenths: 40,
+            continuous_pitch: false,
         }]
     );
     // A swipe right steps on to slot 2; a fist recentres; the rock sign flips; raising or
@@ -2057,7 +2058,8 @@ fn a_far_preset_goes_in_two_halves_and_a_palm_stops_it() {
         [Command::GimbalTimedTarget {
             yaw_tenth: 700,
             native_pitch_tenth: 0,
-            duration_tenths: 20
+            duration_tenths: 20,
+            continuous_pitch: false,
         }]
     );
     // Not yet time for the second half.
@@ -2068,7 +2070,8 @@ fn a_far_preset_goes_in_two_halves_and_a_palm_stops_it() {
     assert!(second.contains(&Command::GimbalTimedTarget {
         yaw_tenth: -400,
         native_pitch_tenth: 0,
-        duration_tenths: 20
+        duration_tenths: 20,
+        continuous_pitch: false,
     }));
 
     // A palm cancels a recall in flight: no second half follows.

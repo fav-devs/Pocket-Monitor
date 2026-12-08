@@ -213,7 +213,9 @@ typedef struct {
 #define OPC_CAM_MEDIA_FAVORITE 71
 #define OPC_CAM_PLAYBACK_SPECIAL 72
 // Native timed gimbal target `0x04/0x14`: yaw and native pitch in 0.1°, duration
-// in tenths of a second (1–255). The core refuses an unreachable or ill-timed one.
+// in tenths of a second (1–255), then 1 when the body reads continuous native pitch
+// (the 49-byte attitude layout; native pitch may then run to +/-(180 + tilt reach)).
+// The core refuses an unreachable or ill-timed one.
 #define OPC_CAM_GIMBAL_TIMED_TARGET 73
 /* Mimo's tap-to-focus burst, one frame each: 0x22 spot, 0x30 region, 0x68 hint, 0x32 commit. */
 #define OPC_CAM_TAP_FOCUS_PREPARE 74
@@ -328,6 +330,10 @@ typedef struct {
     double seconds_since_zoom_set;
     double seconds_since_gimbal_throw;
     double seconds_since_camera_set;
+    /* Seconds since the last access unit carrying an IRAP / IDR slice (OpenPocketCine
+       #443/#459): one newer than the last enable means that enable was answered, so a
+       new loss needs its own request. Negative: none seen since the last rebuild. */
+    double seconds_since_last_irap;
     int32_t flow_healthy;
     int32_t path_ready;
     int32_t has_format;
@@ -422,6 +428,12 @@ typedef struct {
     int32_t audio_right_tenth_db;
     int32_t audio_left_peak_tenth_db;
     int32_t audio_right_peak_tenth_db;
+    /// Length in bytes of the last `0x04/0x05` attitude payload (0 until one arrived).
+    /// The layout names the native pitch convention of `0x04/0x14` targets: 50 is the
+    /// full layout (targets wrapped to +/-180), 49 is the Pocket 3's compact layout on
+    /// current firmware, which drives straight to the number it is sent, so targets
+    /// stay continuous beside their reference (OpenCine `f1e46d00`, OpenPocketCine#621).
+    int32_t gimbal_attitude_length;
 } OpcCameraStatus;
 
 #endif

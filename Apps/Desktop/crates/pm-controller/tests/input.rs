@@ -943,7 +943,8 @@ fn presets_are_saved_from_the_live_pose_and_recalled_by_key_or_swipe() {
         [Command::GimbalTimedTarget {
             yaw_tenth: 100,
             native_pitch_tenth: 0,
-            duration_tenths: 40
+            duration_tenths: 40,
+            continuous_pitch: false,
         }]
     );
     assert!(matches!(
@@ -994,7 +995,8 @@ fn a_far_preset_goes_in_two_halves_and_a_palm_stops_it() {
         [Command::GimbalTimedTarget {
             yaw_tenth: 700,
             native_pitch_tenth: 0,
-            duration_tenths: 20
+            duration_tenths: 20,
+            continuous_pitch: false,
         }]
     );
     assert!(input.tick(1.5).is_empty());
@@ -1002,7 +1004,8 @@ fn a_far_preset_goes_in_two_halves_and_a_palm_stops_it() {
     assert!(input.tick(3.5).contains(&Command::GimbalTimedTarget {
         yaw_tenth: -400,
         native_pitch_tenth: 0,
-        duration_tenths: 20
+        duration_tenths: 20,
+        continuous_pitch: false,
     }));
 
     input.set_status(pose(1800, 4), 10.0);

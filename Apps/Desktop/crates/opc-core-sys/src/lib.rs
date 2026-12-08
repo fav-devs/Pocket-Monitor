@@ -368,6 +368,9 @@ pub struct OpcCameraStatus {
     pub audio_right_tenth_db: i32,
     pub audio_left_peak_tenth_db: i32,
     pub audio_right_peak_tenth_db: i32,
+    /// Byte length of the last `0x04/0x05` attitude payload, 0 until one arrived. 49 is
+    /// the Pocket 3's compact layout, whose `0x04/0x14` native pitch is continuous.
+    pub gimbal_attitude_length: i32,
 }
 
 impl Default for OpcCameraStatus {
@@ -410,6 +413,8 @@ pub struct OpcWatchdogSnapshot {
     pub seconds_since_zoom_set: f64,
     pub seconds_since_gimbal_throw: f64,
     pub seconds_since_camera_set: f64,
+    /// Seconds since the last access unit with an IRAP / IDR slice; negative: none seen.
+    pub seconds_since_last_irap: f64,
     pub flow_healthy: i32,
     pub path_ready: i32,
     pub has_format: i32,
@@ -440,6 +445,7 @@ impl Default for OpcWatchdogSnapshot {
             seconds_since_zoom_set: -1.0,
             seconds_since_gimbal_throw: -1.0,
             seconds_since_camera_set: -1.0,
+            seconds_since_last_irap: -1.0,
             flow_healthy: 1,
             path_ready: 1,
             has_format: 0,
@@ -1025,7 +1031,8 @@ mod layout {
     #[test]
     fn the_status_record_matches_the_header_file() {
         assert_eq!(OPC_STATUS_LIST_CAP, 32);
-        assert_eq!(size_of::<OpcCameraStatus>(), 952);
+        assert_eq!(size_of::<OpcCameraStatus>(), 956);
+        assert_eq!(offset_of!(OpcCameraStatus, gimbal_attitude_length), 952);
         assert_eq!(offset_of!(OpcCameraStatus, audio_meters_count), 932);
         assert_eq!(offset_of!(OpcCameraStatus, wind_nr), 792);
         assert_eq!(offset_of!(OpcCameraStatus, gimbal_mode_family), 132);
@@ -1039,10 +1046,11 @@ mod layout {
 
     #[test]
     fn the_watchdog_snapshot_matches_the_header_file() {
-        assert_eq!(size_of::<OpcWatchdogSnapshot>(), 136);
+        assert_eq!(size_of::<OpcWatchdogSnapshot>(), 144);
         assert_eq!(align_of::<OpcWatchdogSnapshot>(), 8);
-        assert_eq!(offset_of!(OpcWatchdogSnapshot, flow_healthy), 96);
-        assert_eq!(offset_of!(OpcWatchdogSnapshot, repair_blocked), 132);
+        assert_eq!(offset_of!(OpcWatchdogSnapshot, seconds_since_last_irap), 96);
+        assert_eq!(offset_of!(OpcWatchdogSnapshot, flow_healthy), 104);
+        assert_eq!(offset_of!(OpcWatchdogSnapshot, repair_blocked), 140);
     }
 
     #[test]
