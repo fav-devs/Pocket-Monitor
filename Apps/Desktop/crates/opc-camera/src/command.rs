@@ -494,6 +494,24 @@ pub fn is_live_control(_key: u16) -> bool {
     false
 }
 
+/// Whether an encoded DUML frame (`55 …` through its CRC) is a live `0x02/*` command that only
+/// asks the camera for state. A read cannot pause the encoder, so it must not start the
+/// watchdog's post-SET grace: the 2 Hz tracking poll otherwise held a stalled feed's first
+/// repair for about 6 s instead of 2 s. `0x02/0x8E` carries GET and SET on one opcode and the
+/// first payload byte tells them apart; anything else counts as a write.
+/// Upstream: OpenCine `Duml.isLiveCameraRead` (1ef7e001, OpenPocketCine#639).
+pub fn is_live_camera_read(frame: &[u8]) -> bool {
+    // 11-byte header, payload, 2-byte CRC.
+    if frame.len() < 13 || frame[0] != 0x55 || frame[9] != 0x02 {
+        return false;
+    }
+    match frame[10] {
+        0xA0 | 0xA5 => true,
+        0x8E => frame.len() > 13 && frame[11] == 0x00,
+        _ => false,
+    }
+}
+
 /// The key a reply frame carries, packed the way the core packs it.
 #[cfg(opc_core_linked)]
 pub fn opcode_key(cmd_set: u8, cmd_id: u8) -> Option<u16> {
@@ -505,4 +523,31 @@ pub fn opcode_key(cmd_set: u8, cmd_id: u8) -> Option<u16> {
 #[cfg(not(opc_core_linked))]
 pub fn opcode_key(_cmd_set: u8, _cmd_id: u8) -> Option<u16> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_live_camera_read;
+
+    /// `55 len ver crc8 sender receiver seq seq flags set id payload… crc crc`.
+    fn frame(set: u8, id: u8, payload: &[u8]) -> Vec<u8> {
+        let mut out = vec![0x55, 0, 0x04, 0, 0x02, 0x01, 0, 0, 0x40, set, id];
+        out.extend_from_slice(payload);
+        out.extend_from_slice(&[0, 0]);
+        out[1] = out.len() as u8;
+        out
+    }
+
+    #[test]
+    fn camera_reads_are_not_writes() {
+        // The vectors of upstream `LiveCameraReadTests`.
+        assert!(is_live_camera_read(&frame(0x02, 0x8E, &[0x00])));
+        assert!(!is_live_camera_read(&frame(0x02, 0x8E, &[0x01])));
+        assert!(is_live_camera_read(&frame(0x02, 0xA0, &[])));
+        assert!(is_live_camera_read(&frame(0x02, 0xA5, &[0x01])));
+        assert!(!is_live_camera_read(&frame(0x02, 0x18, &[])));
+        assert!(!is_live_camera_read(&frame(0x02, 0x8E, &[])));
+        assert!(!is_live_camera_read(&frame(0x04, 0x50, &[0x00])));
+        assert!(!is_live_camera_read(&[0x55, 0x0d]));
+    }
 }

@@ -776,16 +776,20 @@ impl CameraSession {
             }
             Outgoing::Command(command) => {
                 let now = self.now();
+                let seq = self.duml_seq;
+                let frame = self.command_frame(command)?;
                 match command {
                     Command::ZoomFactor(_) | Command::ZoomLens(_) | Command::ZoomSlew(_) => {
                         self.health.note_zoom(now);
                     }
                     Command::FocusTrackSet(_) => self.health.note_focus_track(now),
                     Command::GimbalStick { .. } => self.health.note_gimbal_throw(now),
+                    // Only writes start the post-SET grace; the tracking poll and other
+                    // reads run constantly and would hold every stall repair.
+                    _ if command::is_live_camera_read(&frame) => {}
                     _ => self.health.note_camera_set(now),
                 }
-                let seq = self.duml_seq;
-                let datagram = self.command_datagram(command)?;
+                let datagram = self.wrap_frame(&frame)?;
                 if let Some(key) = command
                     .opcode_key()
                     .filter(|key| command::is_live_control(*key))
@@ -802,12 +806,23 @@ impl CameraSession {
     /// Wraps a command in its routing and transport headers, advancing all three
     /// counters the way the iOS driver does.
     fn command_datagram(&mut self, command: Command) -> Result<Vec<u8>, SessionError> {
+        let frame = self.command_frame(command)?;
+        self.wrap_frame(&frame)
+    }
+
+    /// Encodes the DUML frame and advances its sequence.
+    fn command_frame(&mut self, command: Command) -> Result<Vec<u8>, SessionError> {
         let context = CommandContext {
             model_id: self.model_id.unwrap_or(-1),
             shooting_mode: self.status.status().shooting_mode.unwrap_or(-1),
         };
         let frame = command.encode_in(self.duml_seq, context)?;
         self.duml_seq = self.duml_seq.wrapping_add(1);
+        Ok(frame)
+    }
+
+    /// Wraps an encoded frame in its routing and transport headers.
+    fn wrap_frame(&mut self, frame: &[u8]) -> Result<Vec<u8>, SessionError> {
         self.command_counter = self.command_counter.wrapping_add(1);
 
         let routing = transport::routing_header(self.udp_seq, self.command_counter, false)?;
@@ -820,7 +835,7 @@ impl CameraSession {
         self.udp_seq = self.udp_seq.wrapping_add(8);
 
         datagram.extend_from_slice(&routing);
-        datagram.extend_from_slice(&frame);
+        datagram.extend_from_slice(frame);
         Ok(datagram)
     }
 }
