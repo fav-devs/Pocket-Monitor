@@ -39,7 +39,18 @@ const DEMO_CAMERAS: DiscoveredCamera[] = [
   { id: 'demo-pocket-4-pro', name: 'Pocket 4 Pro', model: 'osmo-pocket-4-pro', rssi: -48, pairable: true, saved: false },
   { id: 'demo-pocket-3', name: 'Pocket 3', model: 'osmo-pocket-3', rssi: -61, pairable: true, saved: false },
   { id: 'demo-nano', name: 'Nano', model: 'osmo-nano', rssi: -72, pairable: false, saved: false },
+  // Simulated non-DJI bodies (docs/camera-integrations.md): their capability tables hide what they lack.
+  { id: 'demo-nikon-zr', name: 'ZR', model: 'nikon-zr', rssi: -55, pairable: true, saved: false },
+  { id: 'demo-luna-ultra', name: 'Luna Ultra', model: 'insta360-luna-ultra', rssi: -66, pairable: true, saved: false },
 ];
+
+/** Identity details a simulated body reports, by maker. */
+function demoIdentityExtras(model: CameraModelId, id: string): { firmware: string; serial: string; ssid: string; vendor?: 'nikon' | 'insta360' } {
+  const tail = id.slice(-4).toUpperCase();
+  if (model.startsWith('nikon-')) return { firmware: '1.10', serial: 'DEMO3000001', ssid: `ZR_${tail}`, vendor: 'nikon' };
+  if (model.startsWith('insta360-')) return { firmware: '1.1.15', serial: 'DEMOLUNA001', ssid: `Luna Ultra ${tail}`, vendor: 'insta360' };
+  return { firmware: '01.04.02.30', serial: 'DEMO0000001', ssid: `OsmoPocket-${tail}` };
+}
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -124,7 +135,7 @@ export class DemoCameraSession implements CameraSession {
     const fresh = initialCameraState(target.model);
     this.set(() => ({
       ...fresh,
-      identity: { id: target.id, name: target.name, model: target.model, firmware: '01.04.02.30', serial: 'DEMO0000001', ssid: `OsmoPocket-${target.id.slice(-4).toUpperCase()}` },
+      identity: { id: target.id, name: target.name, model: target.model, ...demoIdentityExtras(target.model, target.id) },
       connection: { ...fresh.connection, phase: 'scanning', detail: 'Looking for the camera', transport: 'demo' },
     }));
     for (const step of CONNECT_STEPS) {
@@ -145,7 +156,7 @@ export class DemoCameraSession implements CameraSession {
         streamHeight: 720,
         streamCodec: 'hevc',
       },
-      exposure: { ...s.exposure, iso: 200, shutterDenom: 60, meteredEv: 0.2 },
+      exposure: { ...s.exposure, iso: 200, shutterDenom: 60, meteredEv: 0.2, ...(s.identity?.vendor === 'nikon' ? { aperture: 4 } : {}) },
       whiteBalance: { ...s.whiteBalance, kelvin: 5600 },
       recording: { ...s.recording, remainingSec: 3 * 3600 + 12 * 60 },
       power: { ...s.power, batteryPercent: 78, storageFreeMb: 61_200, storageTotalMb: 122_000, sdPresent: true },

@@ -89,6 +89,43 @@ project (see [NOTICE](NOTICE), the
 No third-party RTMP library is used or distributed: the engine is OpenCine's own code. The phone
 uses the platform's hardware encoders and TLS.
 
+## Other cameras: Nikon, Insta360 Luna and gyro cores (Mobile)
+
+- **Source:** ported from [OpenCine](https://github.com/erik-sutton95/OpenCine) (upstream
+  `cb2c865`), Copyright 2026 Erik Sutton and OpenCine contributors, Apache License 2.0.
+  `Apps/Mobile/src/core/nikon` (from `OpenCineNikon`), `src/core/insta360` (from
+  `Insta360Protocol`), `src/core/gyro` (from `OpenCineGyro`) and `src/core/cameras` (the
+  `CameraVocabulary` capability tables), with upstream's test vectors and the fixtures
+  `nikon-picker-ladders.tsv`, `control-capabilities-{dji,luna,nikon}.tsv` and
+  `gyro-{take-status,pill}-vectors.tsv`. See [`docs/camera-integrations.md`](docs/camera-integrations.md).
+- **Luna protocol references** (carried from upstream's notice): the Luna bootstrap/framing
+  research used `diamondfsd/luna-ai-cut`, inspected at
+  `ad47c16929b1b086c0a369fc2b4b5ece5b63f4df`, as an MIT-licensed implementation reference. No
+  luna-ai-cut source is included here. No official Insta360 or Nikon SDK, binary or proprietary
+  protocol document is bundled.
+
+MIT License
+
+Copyright (c) 2026 diamondfsd
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
 ## Lucide HUD icons
 
 - **Homepage:** <https://github.com/lucide-icons/lucide>

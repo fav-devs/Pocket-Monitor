@@ -14,7 +14,15 @@ export type CameraModelId =
   | 'osmo-pocket-4-pro'
   | 'osmo-nano'
   | 'osmo-action-6'
+  /** Nikon ZR over PTP/IP (Wi-Fi). `nikon-z`: any other Nikon Z body on the same path. */
+  | 'nikon-zr'
+  | 'nikon-z'
+  /** Insta360 Luna Ultra (simulated only so far; see docs/camera-integrations.md). */
+  | 'insta360-luna-ultra'
   | 'unknown';
+
+/** Optional (additive). Who makes the body; absent means DJI. */
+export type CameraVendor = 'dji' | 'nikon' | 'insta360';
 
 export interface CameraIdentity {
   /** Stable id for saved cameras (BLE identifier or serial). */
@@ -26,6 +34,8 @@ export interface CameraIdentity {
   firmware?: string;
   /** Camera SoftAP SSID once known. */
   ssid?: string;
+  /** Optional (additive). Absent means DJI. */
+  vendor?: CameraVendor;
 }
 
 /** A camera found during Bluetooth scan. */
@@ -330,6 +340,12 @@ export interface CameraCapabilities {
   audioControls: boolean;
   media: boolean;
   timecode: boolean;
+  /**
+   * Optional (additive). Per control family: `offered`, `readout` (shown, not changeable),
+   * `unknown` or `unsupported` (both hidden). From `src/core/cameras/capabilities.ts`; absent on
+   * DJI bodies, whose screens still read the booleans above.
+   */
+  controls?: Partial<Record<string, 'offered' | 'readout' | 'unknown' | 'unsupported'>>;
 }
 
 export interface CameraState {

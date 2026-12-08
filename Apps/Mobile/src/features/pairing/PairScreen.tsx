@@ -16,6 +16,8 @@ import { rssiToBars } from './presentation';
 import { HotspotForm, SetupChooser, StationNetworkForm, acceptsPassword, type NetworkDraft } from './SetupFlow';
 import { useConnectActions } from './useConnectActions';
 import { desktopCameraEnabled } from '@/camera/bootstrap';
+import { nikonAvailable } from '@/camera/vendorRouting';
+import { vendorOfModel } from '@/core/cameras/capabilities';
 import { joinsByItself, useDesktopHomeWifi } from '@/camera/desktop/homeWifi';
 import { DesktopAlreadyOnCameraWifi, DesktopRememberWifi, DesktopReturnToCameraWifi, useDesktopSsidPrefill } from './desktop/DesktopPairExtras';
 
@@ -23,6 +25,9 @@ import { DesktopAlreadyOnCameraWifi, DesktopRememberWifi, DesktopReturnToCameraW
 type Stage = 'permission' | 'find' | 'setup' | 'details';
 
 let permissionsExplained = false;
+
+/** Nikon Z bodies are reached over their own Wi-Fi (PTP/IP), not found over Bluetooth. */
+const NIKON_SIGHTING: DiscoveredCamera = { id: 'nikon-wifi', name: 'Nikon ZR', model: 'nikon-zr', rssi: -60, pairable: true, saved: false };
 
 const steps = PairingWizardCopy.titles.map((title) => ({ title }));
 const permissionIcons = { bluetooth: BluetoothIcon, localNetwork: Wifi01Icon, location: Location01Icon } as const;
@@ -87,7 +92,9 @@ export default function PairScreen() {
     };
   }, [stage, session]);
 
-  const selected = found.find((c) => c.id === selection) ?? null;
+  // Phone builds list the Nikon entry next to the Bluetooth sightings (web simulates its own).
+  const wifiCameras = useMemo(() => (session.kind !== 'demo' && nikonAvailable() ? [NIKON_SIGHTING] : []), [session]);
+  const selected = [...found, ...wifiCameras].find((c) => c.id === selection) ?? null;
   const savedIds = useMemo(() => new Set(saved.map((c) => c.id)), [saved]);
   const subject = addSetupFor ?? selected;
 
@@ -171,6 +178,11 @@ export default function PairScreen() {
       title: 'Continue',
       enabled: !!selected?.pairable,
       onPress: () => {
+        // Nikon: the camera's own Wi-Fi is the only path; connect straight away.
+        if (selected && vendorOfModel(selected.model) === 'nikon' && session.kind !== 'demo') {
+          connectNew(selected, { id: selected.id, name: selected.name, model: selected.model, path: { kind: 'softap', ssid: '' } });
+          return;
+        }
         // A kept home Wi-Fi with its password is the way in unless the operator picks another.
         if (desktopCameraEnabled && !kind && home?.hasPassword) {
           setKind('station');
@@ -192,6 +204,21 @@ export default function PairScreen() {
         ) : (
           <NoteCard title={looking ? 'Looking for cameras' : 'No cameras yet'} busy={looking} />
         )}
+        {wifiCameras.length ? (
+          <ListGroup label="Over Wi-Fi">
+            {wifiCameras.map((cam, i) => (
+              <DeviceRow
+                key={cam.id}
+                device={{ id: cam.id, name: cam.name, subtitle: 'Nikon Z', selected: cam.id === selection, badge: savedIds.has(cam.id) ? 'Saved' : undefined, disabled: false }}
+                onPress={() => setSelection(cam.id)}
+                last={i === wifiCameras.length - 1}
+              />
+            ))}
+          </ListGroup>
+        ) : null}
+        {selected && vendorOfModel(selected.model) === 'nikon' && session.kind !== 'demo' ? (
+          <InstructionCard instruction={{ title: 'On the Nikon', icon: 'camera', lines: ['Network → Connect to smart device → Wi-Fi', 'Join the camera Wi-Fi in Settings, then Continue'] }} />
+        ) : null}
         <InstructionCard
           instruction={
             scanLooksEmpty && !found.length

@@ -35,7 +35,12 @@ export type VideoSource =
    * Desktop (Tauri): the Rust backend presents the picture natively (Vulkan) under a
    * transparent web view. `<LivePicture>` renders a transparent hole and reports its rect.
    */
-  | { kind: 'desktop' };
+  | { kind: 'desktop' }
+  /**
+   * Optional (additive). Motion-JPEG live view (Nikon `GetLiveViewImageEx`): `<LivePicture>`
+   * shows the latest frame from `subscribeJpegFrames(sessionId)` (src/camera/nikon/frames.ts).
+   */
+  | { kind: 'jpeg'; sessionId: string };
 
 export interface FormatChange {
   resolution?: string;
@@ -191,6 +196,8 @@ export interface ConnectOptions {
  */
 export interface CameraSession {
   readonly kind: 'demo' | 'native' | 'watcher' | 'desktop';
+  /** Optional (additive). The body's maker this session drives; absent means DJI. */
+  readonly vendor?: 'dji' | 'nikon' | 'insta360';
   getState(): CameraState;
   subscribe(listener: (state: CameraState) => void): Unsubscribe;
   onEvent(listener: (event: SessionEvent) => void): Unsubscribe;

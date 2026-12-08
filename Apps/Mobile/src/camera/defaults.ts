@@ -1,10 +1,14 @@
+import { controlCapabilitiesFor, isOffered, isShown, vendorOfModel } from '@/core/cameras/capabilities';
+import { NIKON_APERTURES, NIKON_ISO_LADDER, NIKON_SHUTTER_DENOMS } from '@/core/nikon/properties';
 import type { CameraCapabilities, CameraModelId, CameraState } from './types';
 
 export const ISO_STEPS = [100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 2500, 3200, 4000, 5000, 6400];
 export const SHUTTER_DENOMS = [8000, 6400, 5000, 4000, 3200, 2500, 2000, 1600, 1250, 1000, 800, 640, 500, 400, 320, 240, 200, 160, 120, 100, 60, 50, 48, 30, 25, 24];
+const NIKON_ISO_STEPS = [...NIKON_ISO_LADDER];
 export const EV_STEPS = [-3, -2.7, -2.3, -2, -1.7, -1.3, -1, -0.7, -0.3, 0, 0.3, 0.7, 1, 1.3, 1.7, 2, 2.3, 2.7, 3];
 
 export function capabilitiesFor(model: CameraModelId): CameraCapabilities {
+  if (vendorOfModel(model) !== 'dji') return otherVendorCapabilities(model);
   const hasGimbal = model.startsWith('osmo-pocket');
   return {
     zoom: model !== 'osmo-nano',
@@ -19,6 +23,24 @@ export function capabilitiesFor(model: CameraModelId): CameraCapabilities {
   };
 }
 
+/** Nikon and Insta360 bodies: the booleans follow the control table, which rides along. */
+function otherVendorCapabilities(model: CameraModelId): CameraCapabilities {
+  const c = controlCapabilitiesFor(model)!;
+  return {
+    zoom: isOffered(c.zoom),
+    gimbal: isOffered(c.gimbal),
+    tracking: isOffered(c.headTracking),
+    selfieFlip: isOffered(c.gimbal) && model === 'insta360-luna-ultra',
+    aperture: isOffered(c.iris),
+    // Nikon focus is the AF mode drum (MF / AF-S / AF-C / AF-F), not a focus-distance slider.
+    manualFocus: false,
+    audioControls: isOffered(c.audio),
+    media: isOffered(c.media),
+    timecode: isShown(c.timecode),
+    controls: c,
+  };
+}
+
 export function zoomStopsFor(model: CameraModelId): { stops: number[]; max: number; opticalMax: number } {
   switch (model) {
     case 'osmo-pocket-4-pro':
@@ -28,7 +50,11 @@ export function zoomStopsFor(model: CameraModelId): { stops: number[]; max: numb
     case 'osmo-pocket-3':
       return { stops: [1, 2, 4], max: 4, opticalMax: 1 };
     case 'osmo-nano':
+    case 'nikon-zr':
+    case 'nikon-z':
       return { stops: [1], max: 1, opticalMax: 1 };
+    case 'insta360-luna-ultra':
+      return { stops: [1, 2, 4, 8, 15], max: 15, opticalMax: 1 };
     default:
       return { stops: [1, 2], max: 2, opticalMax: 1 };
   }
@@ -46,6 +72,12 @@ export function modelDisplayName(model: CameraModelId): string {
       return 'Osmo Nano';
     case 'osmo-action-6':
       return 'Osmo Action 6';
+    case 'nikon-zr':
+      return 'Nikon ZR';
+    case 'nikon-z':
+      return 'Nikon Z camera';
+    case 'insta360-luna-ultra':
+      return 'Insta360 Luna Ultra';
     default:
       return 'Osmo camera';
   }
@@ -53,6 +85,42 @@ export function modelDisplayName(model: CameraModelId): string {
 
 /** An empty, disconnected camera state. */
 export function initialCameraState(model: CameraModelId = 'unknown'): CameraState {
+  const base = djiInitialState(model);
+  return vendorOfModel(model) === 'dji' ? base : vendorInitialState(model, base);
+}
+
+/** Nikon and Insta360 differences from the DJI starting state (until the body reports). */
+function vendorInitialState(model: CameraModelId, s: CameraState): CameraState {
+  if (model === 'insta360-luna-ultra') {
+    return {
+      ...s,
+      gimbal: { ...s.gimbal, available: true },
+      tracking: { ...s.tracking, available: true },
+      format: { ...s.format, shootingModeOptions: ['video', 'photo', 'slow-motion', 'timelapse', 'hyperlapse', 'panorama'] },
+    };
+  }
+  // Nikon movie mode: video only; ISO/shutter/iris ladders come from the shared picker fixture.
+  return {
+    ...s,
+    exposure: {
+      ...s.exposure,
+      mode: 'manual',
+      isoAuto: false,
+      shutterAuto: false,
+      isoOptions: NIKON_ISO_STEPS,
+      shutterOptions: NIKON_SHUTTER_DENOMS,
+      aperture: null,
+      apertureOptions: [...NIKON_APERTURES],
+    },
+    whiteBalance: { ...s.whiteBalance, kelvinMin: 2500, kelvinMax: 10000, kelvinStep: 10 },
+    format: { ...s.format, shootingModeOptions: ['video'], colorModeOptions: ['normal'], options: s.format.options.slice(0, 1) },
+    focus: { ...s.focus, mode: 'afc' },
+    gimbal: { ...s.gimbal, available: false },
+    tracking: { ...s.tracking, available: false },
+  };
+}
+
+function djiInitialState(model: CameraModelId): CameraState {
   const zoom = zoomStopsFor(model);
   return {
     identity: null,

@@ -17,7 +17,8 @@
       "PocketEditModule",
       "PocketHandoffModule",
       "PocketStreamModule",
-      "PocketKeyInputModule"
+      "PocketKeyInputModule",
+      "PocketTcpModule"
     ]
   },
   "android": {

@@ -7,6 +7,7 @@ import { PocketVideoView } from '@modules/pocket-native/src/PocketVideoView';
 import { PocketVideo } from '@modules/pocket-native/src/native';
 import { SAMPLE_HEIGHT, SAMPLE_INTERVAL_MS, SAMPLE_WIDTH, clearFrameSample, publishFrameSample, useSampleDemandValue } from './frameSample';
 import { useEnsureLut } from './lutLibrary';
+import { JpegPicture } from './JpegPicture';
 import { demoSceneFor, pictureAspect, pictureRect, sameRect, type LivePictureProps } from './LivePicture.shared';
 
 export type { LivePictureProps } from './LivePicture.shared';
@@ -16,7 +17,13 @@ export type { LivePictureProps } from './LivePicture.shared';
  * fit / fill and desqueeze; this reports the same rect for overlays and polls a small RGBA
  * sample for the JS meters while any scope or meter is shown.
  */
-export default function LivePicture({ source, resizeMode = 'fit', onPictureRect, effects: override, context = 'live', demoScene, publishSamples = true }: LivePictureProps) {
+export default function LivePicture(props: LivePictureProps) {
+  // Motion-JPEG sources (Nikon) have no decoder session: an image view shows them.
+  if (props.source.kind === 'jpeg') return <JpegPicture {...props} />;
+  return <DecodedLivePicture {...props} />;
+}
+
+function DecodedLivePicture({ source, resizeMode = 'fit', onPictureRect, effects: override, context = 'live', demoScene, publishSamples = true }: LivePictureProps) {
   const derived = usePictureEffects(context);
   const effects = override ?? derived;
   const streamW = useCamera((s) => s.connection.streamWidth);

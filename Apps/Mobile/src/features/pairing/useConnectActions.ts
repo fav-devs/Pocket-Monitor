@@ -3,6 +3,7 @@ import { useCallback } from 'react';
 import { DemoCameraSession, useCameraSession, useSetCameraSession } from '@/camera';
 import type { CameraSession } from '@/camera/session';
 import type { DiscoveredCamera, SavedCamera } from '@/camera/types';
+import { sessionForModel } from '@/camera/vendorRouting';
 import { readWifiPassword } from './credentials';
 import { usePendingConnect } from './pairingStore';
 
@@ -27,24 +28,35 @@ export function useConnectActions() {
   const router = useRouter();
   const begin = usePendingConnect((s) => s.begin);
 
+  /** The session for this camera's maker (Nikon and DJI use different sessions). */
+  const sessionFor = useCallback(
+    (target: DiscoveredCamera | SavedCamera) => {
+      const next = sessionForModel(session, target.model);
+      if (!next) return session;
+      setSession(next);
+      return next;
+    },
+    [session, setSession],
+  );
+
   const connectSaved = useCallback(
     async (camera: SavedCamera) => {
       begin(camera);
       const password = camera.path.ssid ? await readWifiPassword(camera.id, camera.path.ssid) : undefined;
-      launch(session, camera, password);
+      launch(sessionFor(camera), camera, password);
       router.push('/connect');
     },
-    [begin, router, session],
+    [begin, router, sessionFor],
   );
 
   /** First pair from the wizard: connect the sighting, remember it once it is live. */
   const connectNew = useCallback(
     (sighting: DiscoveredCamera, record: SavedCamera, wifiPassword?: string) => {
       begin(record, { firstPair: true });
-      launch(session, sighting, wifiPassword);
+      launch(sessionFor(sighting), sighting, wifiPassword);
       router.replace('/connect');
     },
-    [begin, router, session],
+    [begin, router, sessionFor],
   );
 
   /** "Try the demo camera": always the simulated camera, whatever session the app runs. */
