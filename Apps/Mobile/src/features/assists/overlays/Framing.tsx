@@ -143,13 +143,28 @@ function Gauge({ rect, axis, value }: { rect: R; axis: 'horizontal' | 'vertical'
 /**
  * LEVEL: camera roll (horizontal strip) and pitch (vertical strip); near plumb a bubble shows
  * the lens offset from straight down / up. Missing attitude reads "No level data".
+ * `bubble`: the reading's own plumb offset (world level, with hysteresis); when left out the
+ * bubble takes over past 75° of pitch.
  */
-export function LevelOverlay({ feed, roll, pitch, portrait }: { feed: R; roll: number | null; pitch: number | null; portrait: boolean }) {
-  if (roll != null && pitch != null && Math.abs(pitch) > 75) {
-    const y = pitch > 0 ? pitch - 90 : pitch + 90;
+export function LevelOverlay({
+  feed,
+  roll,
+  pitch,
+  bubble,
+  portrait,
+}: {
+  feed: R;
+  roll: number | null;
+  pitch: number | null;
+  bubble?: { x: number; y: number } | null;
+  portrait: boolean;
+}) {
+  const plumb =
+    bubble !== undefined ? bubble : roll != null && pitch != null && Math.abs(pitch) > 75 ? { x: roll, y: pitch > 0 ? pitch - 90 : pitch + 90 } : null;
+  if (plumb) {
     return (
       <View pointerEvents="none" style={{ position: 'absolute', left: feed.x + feed.width / 2 - 66, top: feed.y + feed.height / 2 - 66 }}>
-        <LevelBubble x={roll} y={y} />
+        <LevelBubble x={plumb.x} y={plumb.y} />
       </View>
     );
   }

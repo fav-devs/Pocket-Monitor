@@ -296,6 +296,15 @@ export interface LevelState {
   roll: number;
   /** Camera pitch in degrees. */
   pitch: number;
+  /**
+   * Optional (additive). True while the camera reports a fresh world attitude (`0x04/0x05`
+   * quaternion, `src/core/gimbal/worldLevel.ts`); anything else draws "No level data", never a
+   * level reading. `roll` and `pitch` are then the picture's roll and look-up tilt against
+   * gravity, before any selfie / mirror flip.
+   */
+  available?: boolean;
+  /** Optional (additive). Near plumb: the lens offset from straight down / up (x right, y up), degrees. */
+  bubble?: { x: number; y: number } | null;
 }
 
 export interface CameraCapabilities {

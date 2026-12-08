@@ -119,6 +119,7 @@ import { arrived, moveFrame, planProgram, SMOOTH_INTERVAL_S, smoothMoveAt, type 
 import { mergeSighting, type Sighting, sightingOf, sortedCameras } from './scanList';
 import { LiveSetDriver, type SetResult } from './setDriver';
 import { CameraStatusReducer } from './statusReducer';
+import { WorldLevelDriver } from './worldLevelDriver';
 
 type Listener<T> = (value: T) => void;
 type Sub = { remove(): void };
@@ -241,6 +242,26 @@ export class NativeCameraSession implements CameraSession {
   private program: GimbalProgram = gimbalProgram({ durationAB: 4, durationBC: 4 });
   private motion: { token: number; timers: Timer[]; interval: ClockTimer | null; resolve: () => void } | null = null;
   private motionToken = 0;
+  /** Double-tap world level: the move in flight, judged on the attitude quaternion. */
+  private readonly worldLevel = new WorldLevelDriver({
+    now: () => this.now(),
+    live: () => this.live,
+    reading: () => this.reducer.levelReading,
+    pose: () => {
+      const a = this.reducer.attitude;
+      return a && this.now() - a.at <= MOTION_FEEDBACK_STALE_MS ? this.currentWaypoint() : null;
+    },
+    wire: () => this.reducer.attitude?.wire ?? 'wrapped',
+    fpv: () => this.reducer.gimbalMode === 'fpv',
+    stickHeld: () => this.feed.stickHeld,
+    moveRunning: () => this.motion != null,
+    restStick: () => {
+      this.restStick();
+      this.feed.lastGimbalThrowAt = this.now();
+    },
+    send: (frame) => this.gimbalSend(frame),
+    notice: (message, tone) => this.notice(message, tone),
+  });
   private wasRecording = false;
   /** First reported record state seeds `wasRecording` without an event (camera may already be rolling). */
   private recordingSeen = false;
@@ -323,6 +344,7 @@ export class NativeCameraSession implements CameraSession {
       const chip = this.feed.linkChip(now, this.corePhase, this.isRecovering);
       return { ...next, connection: { ...next.connection, ...chip } };
     });
+    this.worldLevel.judge();
     const recording = this.state.recording.recording;
     if (!this.reducer.status.recordingReported) return;
     if (!this.recordingSeen) {
@@ -1897,6 +1919,7 @@ export class NativeCameraSession implements CameraSession {
     },
     recenter: async () => {
       if (!this.live) return;
+      this.worldLevel.drop();
       this.restStick();
       this.patch((s) => ({ ...s, gimbal: { ...s.gimbal, recentering: true } }));
       this.feed.lastGimbalThrowAt = this.now();
@@ -1964,8 +1987,8 @@ export class NativeCameraSession implements CameraSession {
       this.syncProgramState({ status: 'idle', progress: 0, error: undefined });
     },
     level: async () => {
-      // Double-tap level: the body's recenter (FE 08) returns tilt and roll to level.
-      await this.gimbal.recenter();
+      // Double-tap level: one timed move to the nearest world target (horizon or plumb).
+      this.worldLevel.start();
     },
   };
 

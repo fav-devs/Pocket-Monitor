@@ -98,11 +98,19 @@ function intersect(a: Rect, b: Rect): Rect {
   return { x, y, width: Math.max(0, r - x), height: Math.max(0, bt - y) };
 }
 
+/**
+ * LEVEL on the live picture: the camera's world level (attitude quaternion). Picture-relative,
+ * like the stick: selfie XOR MIRROR flips roll. No fresh attitude reads "No level data".
+ */
 function LiveLevel({ feed, portrait }: { feed: Rect; portrait: boolean }) {
-  const roll = useCamera((s) => s.level.roll);
-  const pitch = useCamera((s) => s.level.pitch);
+  const level = useCamera((s) => s.level);
   const live = useCamera((s) => s.connection.phase === 'live');
-  return <LevelOverlay feed={feed} roll={live ? roll : null} pitch={live ? pitch : null} portrait={portrait} />;
+  const selfie = useCamera((s) => s.gimbal.face === 'selfie');
+  const mirror = useAssists((s) => s.on.MIRROR && s.options.mirror.horizontal);
+  const side = selfie !== mirror ? -1 : 1;
+  const ok = live && level.available === true;
+  const bubble = ok && level.bubble ? { x: side * level.bubble.x, y: level.bubble.y } : null;
+  return <LevelOverlay feed={feed} roll={ok ? side * level.roll : null} pitch={ok ? level.pitch : null} bubble={bubble} portrait={portrait} />;
 }
 
 /** The EV meter: a slim plate by the picture's leading edge by default; drag it anywhere (saved in the layout). */

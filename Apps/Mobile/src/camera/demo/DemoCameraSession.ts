@@ -1,3 +1,4 @@
+import { WorldLevelTargets } from '@/core/gimbal/worldLevel';
 import { initialCameraState, modelDisplayName } from '../defaults';
 import type {
   CameraController,
@@ -39,6 +40,14 @@ const DEMO_CAMERAS: DiscoveredCamera[] = [
 ];
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/** The demo's world level: the gimbal's tilt with a little hand wobble; near plumb the bubble. */
+function demoLevel(pitch: number, t: number): CameraState['level'] {
+  const roll = Math.sin(t * 0.3) * 1.4;
+  const tilt = pitch + Math.sin(t * 0.25) * 0.4;
+  if (Math.abs(tilt) >= 65) return { roll, pitch: tilt, available: true, bubble: { x: roll, y: 90 - Math.abs(tilt) } };
+  return { roll, pitch: tilt, available: true, bubble: null };
+}
 const nearest = (options: number[], value: number) =>
   options.reduce((best, o) => (Math.abs(o - value) < Math.abs(best - value) ? o : best), options[0]);
 
@@ -172,7 +181,7 @@ export class DemoCameraSession implements CameraSession {
             ...s,
             gimbal: { ...g, yaw, pitch, roll: Math.sin(t * 0.4) * 0.6 },
             zoom: { ...s.zoom, factor: zoomFactor },
-            level: { roll: Math.sin(t * 0.3) * 1.4, pitch: pitch * 0.02 + Math.sin(t * 0.25) },
+            level: demoLevel(pitch, t),
             audio: {
               ...s.audio,
               left: { rmsDb: l, peakDb: Math.min(0, l + 6) },
@@ -425,8 +434,11 @@ export class DemoCameraSession implements CameraSession {
       this.set((s) => ({ ...s, gimbal: { ...s.gimbal, program: { ...s.gimbal.program, status: 'idle', progress: 0 } } }));
     },
     level: async () => {
+      // World level: the nearest of horizon / straight down / straight up, as on a camera.
+      const target = WorldLevelTargets.nearest(this.state.gimbal.pitch);
       await this.delay(300);
-      this.set((s) => ({ ...s, gimbal: { ...s.gimbal, pitch: 0, roll: 0 } }));
+      this.set((s) => ({ ...s, gimbal: { ...s.gimbal, pitch: clamp(WorldLevelTargets.tiltDeg(target), -90, 60), roll: 0 } }));
+      this.notice(WorldLevelTargets.successNote(target), 'success');
     },
   };
 

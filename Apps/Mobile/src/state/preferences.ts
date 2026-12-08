@@ -92,7 +92,8 @@ export const defaultPreferences: OperatorPreferences = {
   stickExpo: 0.5,
   stickInvertTilt: false,
   stickPictureRelative: true,
-  doubleTapLevel: true,
+  // Off: the stick's double-tap recenters. On: it snaps the gimbal to world level (OpenPocketCine #419).
+  doubleTapLevel: false,
   directionLock: false,
   gamepadEnabled: true,
   headTrackingEnabled: false,
