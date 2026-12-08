@@ -6,6 +6,7 @@ import { modelDisplayName } from '@/camera/defaults';
 import type { CameraNetworkPath, DiscoveredCamera, SavedCamera } from '@/camera/types';
 import { ProblemReportSheet } from '@/features/settings/ProblemReportSheet';
 import { useShareDiagnostics } from '@/features/settings/useShareDiagnostics';
+import { setupMovesCamera } from '@/core/ble/stationJoin';
 import { useSavedCameras } from '@/state/savedCameras';
 import { DeviceRow, InfoRow, InstructionCard, ListGroup, NoteCard } from './components/PairPieces';
 import { PairPage, type PairMenuItem } from './components/PairPage';
@@ -119,7 +120,9 @@ export default function PairScreen() {
     // The desktop keeps the home network's password in its backend, sealed (homeWifi.ts).
     if (password && path.ssid && !desktopCameraEnabled) await saveWifiPassword(subject.id, path.ssid, password);
     if (addSetupFor) {
-      const updated: SavedCamera = { ...addSetupFor, path };
+      // Camera Wi-Fi after a setup that moved the camera: the connect restores its access point.
+      const restore = path.kind === 'softap' && (setupMovesCamera(addSetupFor.path.kind) || addSetupFor.mayBeInStationRole === true);
+      const updated: SavedCamera = { ...addSetupFor, path, mayBeInStationRole: restore || undefined };
       upsert(updated);
       connectSaved(updated);
       return;

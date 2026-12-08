@@ -6,7 +6,7 @@ import { encodeFrame, makeFrame } from '../duml/frame';
 import { resolveModel, ssidConflictsWithBody, usesCapturedLiveEnable } from '../status/cameraModel';
 import { isPairApprovalRequest, pairApprovalResponse, pairingFrames, pairingOutcome, wifiStringReply } from './pairing';
 import { acceptsGATT, CameraWifiResolution, FoundCameraIdentity, pocketWizardStep, SavedCameras, type SavedCameraRecord } from './savedCamera';
-import { runStationJoin, StationJoinError, type StationJoinIO } from './stationJoin';
+import { awaitAccessPointRestore, mayBeInStationRole, runStationJoin, setupMovesCamera, StationJoinError, type StationJoinIO } from './stationJoin';
 import { CameraWiFiQRCode } from './wifiQr';
 
 const rec = (id: string, name: string, ssid: string | null, at = 0, model = 'Osmo Pocket 4 Pro'): SavedCameraRecord => ({
@@ -183,5 +183,44 @@ describe('StationJoin', () => {
     await expect(
       runStationJoin({ model: pro, ssid: 'H', password: 'p', hotspot: false }, io({ '7/39': [[0, 1]] }, { verifyOnNetwork: async () => true })),
     ).resolves.toBe('verified');
+  });
+});
+
+describe('access point restore (OpenCine AccessPointRestoreTest)', () => {
+  /** Polls and pauses for a `07/39` readback sequence whose last role repeats. */
+  async function restore(...roles: (number[] | null)[]): Promise<[number, number]> {
+    const queue = [...roles];
+    let pauses = 0;
+    const polls = await awaitAccessPointRestore(
+      async () => (queue.length > 1 ? queue.shift()! : queue[0]),
+      async () => {
+        pauses += 1;
+      },
+    );
+    return [polls, pauses];
+  }
+  it('newer firmware access point role ends the poll once stable', async () => {
+    // Pocket 4 / 4 Pro firmware reports 00 08 while its access point is up, never 00 00.
+    expect(await restore([0, 8])).toEqual([2, 1]);
+    expect(await restore([0, 1], [0, 8])).toEqual([3, 2]);
+    expect(await restore([0, 8], [0, 9])).toEqual([3, 2]);
+  });
+  it('access point role ends the poll at once', async () => {
+    expect(await restore([0, 0])).toEqual([1, 0]);
+    expect(await restore([0, 8], [0, 0])).toEqual([2, 1]);
+  });
+  it('station or no reply keeps polling to the limit', async () => {
+    expect(await restore([0, 1])).toEqual([15, 15]);
+    expect(await restore(null)).toEqual([15, 15]);
+    expect(await restore([0xe0])).toEqual([15, 15]);
+  });
+  it('only a Camera Wi-Fi record left by a moving setup asks for the restore', () => {
+    expect(mayBeInStationRole({ path: { kind: 'softap' }, mayBeInStationRole: true })).toBe(true);
+    expect(mayBeInStationRole({ path: { kind: 'softap' } })).toBe(false);
+    expect(mayBeInStationRole({ path: { kind: 'station' }, mayBeInStationRole: true })).toBe(false);
+    expect(mayBeInStationRole(null)).toBe(false);
+    expect(setupMovesCamera('station')).toBe(true);
+    expect(setupMovesCamera('hotspot')).toBe(true);
+    expect(setupMovesCamera('softap')).toBe(false);
   });
 });

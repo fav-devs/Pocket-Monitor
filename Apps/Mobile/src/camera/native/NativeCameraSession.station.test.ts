@@ -29,7 +29,7 @@ const reply = (f: DumlFrame, payload: number[] | Uint8Array) =>
   encodeFrame(makeFrame({ sender: f.receiver, receiver: f.sender, seq: f.seq, flags: 0xc0, cmdSet: f.cmdSet, cmdId: f.cmdId, payload }));
 const identityOf = (ssid: string) => concat([0x00], packString(ssid));
 
-function sharedNetwork(cameraHost: string, others: Record<string, string> = {}) {
+function sharedNetwork(cameraHost: string, others: Record<string, string> = {}, roles: number[][] = []) {
   const ble = new Emitter();
   const dl = new Emitter();
   const bleWrites: DumlFrame[] = [];
@@ -55,7 +55,7 @@ function sharedNetwork(cameraHost: string, others: Record<string, string> = {}) 
       const key = (f.cmdSet << 8) | f.cmdId;
       if (key === 0x0745) notify(id, reply(f, [0x00, 0x01]));
       else if (key === 0x0707) notify(id, reply(f, identityOf('OsmoPocket4-CAM')));
-      else if (key === 0x0739) notify(id, reply(f, [0x00, 0x01])); // already a station
+      else if (key === 0x0739) notify(id, reply(f, roles.length > 1 ? roles.shift()! : (roles[0] ?? [0x00, 0x01]))); // default: already a station
       else if (key === 0x0748) notify(id, reply(f, [0x00, 0x00]));
       else if (key === 0x0747) notify(id, reply(f, [0x00, 0x00]));
     },
@@ -168,3 +168,44 @@ describe('NativeCameraSession station path', () => {
     await session.disconnect();
   });
 });
+
+describe('NativeCameraSession camera Wi-Fi after a moving setup', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const opcodes = (frames: DumlFrame[]) => frames.map((f) => ((f.cmdSet << 8) | f.cmdId).toString(16).padStart(4, '0'));
+
+  it('asks the camera back onto its access point and polls the role until it is stable', async () => {
+    // Pocket 4 Pro firmware: 00 08 with its access point up, never 00 00 (OpenCine c9c13b32).
+    const net = sharedNetwork('10.0.0.4', {}, [[0x00, 0x01], [0x00, 0x08]]);
+    const session = new NativeCameraSession(net.deps);
+    const saved: SavedCamera = { ...HOTSPOT_CAMERA, path: { kind: 'softap', ssid: '' }, mayBeInStationRole: true };
+    const done = session.connect(saved);
+    await vi.advanceTimersByTimeAsync(8_000);
+    // Wi-Fi subsystem writes only; the heartbeat interleaves.
+    const wifiWrites = net.bleWrites.filter((f) => f.cmdSet === 0x07);
+    const seen = opcodes(wifiWrites);
+    const restore = seen.indexOf('0748');
+    expect(restore).toBeGreaterThan(-1);
+    expect(wifiWrites[restore].payload).toEqual(Uint8Array.from([0x00]));
+    // 00 01, 00 08, 00 08: three reads, then the credentials.
+    expect(seen.slice(restore + 1, restore + 4)).toEqual(['0739', '0739', '0739']);
+    expect(seen[restore + 4]).not.toBe('0739');
+    await session.disconnect();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await done.catch(() => {});
+  });
+
+  it('leaves a plain camera Wi-Fi record alone', async () => {
+    const net = sharedNetwork('10.0.0.4');
+    const session = new NativeCameraSession(net.deps);
+    const done = session.connect({ ...HOTSPOT_CAMERA, path: { kind: 'softap', ssid: '' } });
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(opcodes(net.bleWrites)).not.toContain('0748');
+    expect(opcodes(net.bleWrites)).not.toContain('0739');
+    await session.disconnect();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await done.catch(() => {});
+  });
+});
+

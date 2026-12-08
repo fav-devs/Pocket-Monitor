@@ -19,10 +19,11 @@
 import type { BluetoothPowerState, DatalinkFrame, DatalinkStateEvent, DatalinkStats } from '@modules/pocket-native/src/types';
 import { apWakeFrame, isPairApprovalRequest, PAIRING_DEFERRED_RETRIES, PAIRING_REPLY_OPCODES, PAIRING_REPLY_TIMEOUT_S, PAIRING_RETRY_PAUSE_S, pairApprovalResponse, pairingFrames, pairingOutcome, WIFI_STRING_ATTEMPT_TIMEOUT_S, WIFI_STRING_BUDGET_S, WIFI_STRING_RETRY_PAUSE_S, wifiCredentialFrames, wifiStringReply, AP_WAKE_TIMEOUT_S } from '@/core/ble/pairing';
 import { CameraWifiResolution } from '@/core/ble/savedCamera';
-import { runStationJoin, StationJoinError } from '@/core/ble/stationJoin';
+import { awaitAccessPointRestore, mayBeInStationRole, runStationJoin, StationJoinError } from '@/core/ble/stationJoin';
 import { captureCommand, Commands, FIRST_SUB_ID, gimbalModeFrames, subscriptionKeysFor } from '@/core/commands/commands';
 import { AudioDspBlob, CameraReplies, GimbalPrepRestore } from '@/core/commands/control';
 import { MulticamCommands, MulticamSupport } from '@/core/commands/livestream';
+import { hex } from '@/core/bytes';
 import {
   ApertureStrategy,
   apertureFNumber,
@@ -549,6 +550,7 @@ export class NativeCameraSession implements CameraSession {
     if (path && (path.kind === 'station' || path.kind === 'hotspot')) {
       await this.runStation(target, path, options, token);
     } else {
+      if (mayBeInStationRole(saved)) await this.restoreAccessPointBeforeJoin(token);
       const creds = await this.softApCredentials(target, saved, options, sighting?.name ?? target.name, token);
       await this.joinCameraWifi(target.id, creds, token);
       timeline.mark('path', this.now() / 1000);
@@ -728,6 +730,44 @@ export class NativeCameraSession implements CameraSession {
   }
 
   // ───────────────────────────── Wi-Fi handoff (SoftAP) ─────────────────────────────
+
+  /**
+   * Camera Wi-Fi after a setup that moved the camera: ask it back onto its own access point
+   * (`07/48 00`), then read the `07/39` role until the access point is up or 15 reads have passed
+   * (`awaitAccessPointRestore`). A refusal or silence is logged, not fatal: the join below decides.
+   * Source: OpenCine `DjiAppleConnectionRun.restoreAccessPoint` (f016f39e, c9c13b32).
+   */
+  private async restoreAccessPointBeforeJoin(token: number): Promise<void> {
+    this.enterStage('wifi-handoff', token);
+    const ask = async (frame: DumlFrame, timeoutMs: number, label: string): Promise<DumlFrame | null> => {
+      try {
+        return await this.bleRequest([[frame.cmdSet, frame.cmdId]], timeoutMs, label, [frame]);
+      } catch (e) {
+        if (e instanceof ExchangeClosed) throw this.bleFailure(e, label, token);
+        if (!(e instanceof ExchangeTimeout)) throw e;
+        return null;
+      }
+    };
+    this.bleSeq = (this.bleSeq + 1) & 0xffff;
+    const reply = await ask(MulticamCommands.stationMode(false, this.bleSeq), 12000, 'station-off');
+    this.check(token);
+    const p = reply?.payload;
+    const accepted = !!p && ((p.length === 1 && p[0] === 0) || (p.length === 2 && p[0] === 0 && p[1] === 0));
+    this.log(`wifi: restore camera access point accepted=${accepted}`);
+    const started = this.now();
+    await awaitAccessPointRestore(
+      async () => {
+        this.bleSeq = (this.bleSeq + 1) & 0xffff;
+        const role = await ask(MulticamCommands.wifiWorkMode(this.bleSeq), 4000, 'wifi-role');
+        this.check(token);
+        return role?.payload ?? null;
+      },
+      () => this.pause(1000, token),
+      (role, poll) =>
+        this.log(`wifi: camera role after restore ${role ? hex(role) : 'no reply'} (read ${poll}) at ${((this.now() - started) / 1000).toFixed(1)} s`),
+    );
+    this.check(token);
+  }
 
   private async softApCredentials(
     target: DiscoveredCamera | SavedCamera,

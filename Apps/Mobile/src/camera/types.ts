@@ -55,6 +55,12 @@ export interface SavedCamera {
   path: CameraNetworkPath;
   lastConnectedAt?: number;
   favorite?: boolean;
+  /**
+   * Additive: a Wi-Fi or Personal Hotspot setup moved this camera onto another network and the
+   * operator then chose Camera Wi-Fi. The next Camera Wi-Fi connect asks the camera back onto its
+   * own access point first (`07/48 00`). Cleared once a connect is live.
+   */
+  mayBeInStationRole?: boolean;
 }
 
 /**

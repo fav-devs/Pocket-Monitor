@@ -136,3 +136,45 @@ export async function runStationJoin(o: StationJoinOptions, io: StationJoinIO): 
   }
   return 'joined';
 }
+
+/** `07/39` reads after `07/48 00` before a Camera Wi-Fi connect goes on (`DjiAppleConnectionRun`). */
+export const ACCESS_POINT_RESTORE_POLLS = 15;
+
+/**
+ * After `07/48 00`, poll the `07/39` role until the camera's own access point is up
+ * (`MulticamStationPolicy.accessPointRestored`): `00 00`, or an unrecognized `00 xx` role read
+ * twice in a row (Pocket 4 / 4 Pro firmware answers `00 08` with its access point up and never
+ * `00 00`). Station `00 01`, no reply (`null`) or any other shape keeps polling to the limit, with
+ * a pause after every read that did not end it.
+ * Source: OpenCine `DjiAppleConnectionRun.restoreAccessPoint` and its Kotlin twin
+ * `AccessPointRestore.await` (c9c13b32). Returns the number of reads.
+ */
+export async function awaitAccessPointRestore(
+  read: () => Promise<ArrayLike<number> | null>,
+  pause: () => Promise<void>,
+  log?: (role: ArrayLike<number> | null, poll: number) => void,
+): Promise<number> {
+  let previous: ArrayLike<number> | null = null;
+  for (let poll = 1; poll <= ACCESS_POINT_RESTORE_POLLS; poll++) {
+    const role = await read();
+    log?.(role, poll);
+    if (MulticamStationPolicy.accessPointRestored(previous, role)) return poll;
+    previous = role;
+    await pause();
+  }
+  return ACCESS_POINT_RESTORE_POLLS;
+}
+
+/**
+ * A Wi-Fi or Personal Hotspot setup moves the camera onto another network (station role). Once the
+ * operator picks Camera Wi-Fi again the camera may still be in that role, so the connect first asks
+ * it back onto its own access point (`StationRoutes.mayBeInStationRole`, OpenCine f016f39e). Cleared
+ * once a Camera Wi-Fi connect is live.
+ */
+export function mayBeInStationRole(camera: { path: { kind: string }; mayBeInStationRole?: boolean } | null | undefined): boolean {
+  if (!camera) return false;
+  return camera.path.kind === 'softap' && camera.mayBeInStationRole === true;
+}
+
+/** Whether a setup of `kind` moves the camera off its own access point. */
+export const setupMovesCamera = (kind: string) => kind === 'station' || kind === 'hotspot';
