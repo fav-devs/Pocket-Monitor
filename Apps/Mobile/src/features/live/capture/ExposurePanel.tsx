@@ -8,6 +8,7 @@ import { usePreferences } from '@/state/preferences';
 import { apertureLabel, evLabel, isPhotoMode, shutterAngleLabel, shutterLabel } from '../format';
 import { PanelKey, PanelLabel, PanelSegments, PanelToggleKey } from '../panel/kit';
 import { nearestIndex, useWrite } from './CaptureSheetHost';
+import { ExposurePresets } from './ExposurePresets';
 import { MonitorValueDrum } from './MonitorValueDrum';
 
 /** One exposure row: a label (with its keys) over a drum or a read-only value, a hairline under. */
@@ -68,6 +69,7 @@ export function ExposurePanel() {
           onSelect={(i) => write(control.setExposureMode(i === 0 ? 'manual' : 'auto'))}
         />
       </View>
+      <ExposurePresets />
       {e.isoAuto ? (
         <Row label="ISO MAX">
           <MonitorValueDrum
