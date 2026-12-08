@@ -172,7 +172,7 @@ struct PocketPictureEffects: Equatable {
   /// 0 off, 1 cinestop (scene stops), 2 video (Video Mode IRE), 3 ire, 4 limits.
   var falseColor: Int32 = 0
   var zebraOn = false
-  /// Highlight zebra: monitor IRE (0…100) at and above which the max RGB channel paints.
+  /// Highlight zebra: monitor IRE (0…100; past 100 a code in the headroom above the ceiling) at and above which the max RGB channel paints.
   var zebraUpper: Float = 99
   /// Midtone zebra centre in monitor IRE (±5 IRE band on luma), nil = off.
   var zebraLower: Float?

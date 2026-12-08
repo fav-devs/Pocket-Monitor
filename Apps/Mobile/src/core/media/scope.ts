@@ -174,6 +174,24 @@ export function zebraHighlightSignal(percent: number, transfer: MonitorTransfer,
   return Math.min(1, a.clip + ((level - CLIP_LEVEL) / (1 - CLIP_LEVEL)) * (1 - a.clip));
 }
 
+/**
+ * Inverse of `zebraHighlightSignal`: the monitor percentage of a code, keeping codes above the
+ * ceiling above 100 (up to `ZEBRA_HIGHLIGHT_CEILING_PERCENT`). OpenCine `aecb190c`.
+ */
+export function zebraHighlightPercent(c: number, transfer: MonitorTransfer, clipByte: number): number {
+  const level = waveformLevel(c, scopeAnchors(transfer, clipByte));
+  return Math.min(ZEBRA_HIGHLIGHT_CEILING_PERCENT, Math.max(0, ((level - CRUSH_LEVEL) / (CLIP_LEVEL - CRUSH_LEVEL)) * 100));
+}
+
+/**
+ * Where the highlight zebra's one-percent soft edge starts. Above 100 it never reaches back
+ * under the ceiling, so a threshold in the headroom paints only from the code it names.
+ */
+export function zebraHighlightSoftNative(percent: number, transfer: MonitorTransfer, clipByte: number): number {
+  if (percent > 100 && clipByte < 255) return zebraHighlightSignal(Math.max(100, percent - 1), transfer, clipByte);
+  return zebraHighlightNative(Math.max(0, percent - 1), transfer, clipByte);
+}
+
 /** Zebra highlight threshold code: never above the clip shelf at 100%, headroom above it. */
 export function zebraHighlightNative(percent: number, transfer: MonitorTransfer, clipByte: number): number {
   if (percent > 100 && clipByte < 255) return zebraHighlightSignal(percent, transfer, clipByte);

@@ -4,6 +4,7 @@ import {
   ZEBRA_MIDTONE_HALF_WIDTH_IRE,
   signalNative,
   zebraHighlightNative,
+  zebraHighlightSoftNative,
   cubeVolumeRGBA,
   falseColorTable,
   peakingGateScale,
@@ -268,7 +269,7 @@ export class WebPictureRenderer {
     const hiOn = !!z && z.upper <= ZEBRA_HIGHLIGHT_CEILING_PERCENT;
     const rgb = (c: number[]) => (c.some((v) => v > 1) ? c.map((v) => v / 255) : c) as [number, number, number];
     gl.uniform1f(this.u(p, 'u_zebraHi'), hiOn ? zebraHighlightNative(z!.upper, signal, clipByte) : 9);
-    gl.uniform1f(this.u(p, 'u_zebraHiSoft'), hiOn ? zebraHighlightNative(Math.max(0, z!.upper - 1), signal, clipByte) : 9);
+    gl.uniform1f(this.u(p, 'u_zebraHiSoft'), hiOn ? zebraHighlightSoftNative(z!.upper, signal, clipByte) : 9);
     gl.uniform1i(this.u(p, 'u_zebraStripes'), z && z.stripes === false ? 0 : 1);
     gl.uniform3f(this.u(p, 'u_zebraHiColor'), ...rgb(z ? z.paint : [1, 1, 1]));
     let midLo = 1;

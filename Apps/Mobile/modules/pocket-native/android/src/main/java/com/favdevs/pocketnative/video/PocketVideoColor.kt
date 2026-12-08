@@ -149,7 +149,7 @@ data class PocketPictureEffects(
   /** 0 off, 1 cinestop, 2 video, 3 ire, 4 limits. */
   val falseColor: Int = 0,
   val zebraOn: Boolean = false,
-  /** Highlight zebra threshold, monitor IRE 0…100 (max RGB channel). */
+  /** Highlight zebra threshold, monitor IRE 0…100 (max RGB channel); past 100 the headroom above the ceiling. */
   val zebraUpper: Float = 99f,
   /** Midtone zebra centre, monitor IRE (±5 on luma); null = off. */
   val zebraLower: Float? = null,

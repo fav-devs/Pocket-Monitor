@@ -22,6 +22,7 @@ import {
   falseColorReference,
   snapDesqueeze,
   transferLabel,
+  zebraDisplayMax,
   zebraDisplayValue,
   zebraIreFromDisplay,
   type CrushClipCompensation,
@@ -145,18 +146,24 @@ function FalseColorMenu() {
 
 type ZebraTab = 'highlight' | 'midtone';
 
+/** Whole IRE up to 100, one decimal in the headroom above it. */
+const zebraIreLabel = (v: number) => (v > 100 ? v.toFixed(1) : String(Math.round(v)));
+
 function ZebraMenu() {
   const z = useAssists((s) => s.options.zebra);
   const set = useAssists((s) => s.setOption);
   const { transfer, clipByte } = useSourceTransfer();
   const [tab, setTab] = useState<ZebraTab>('highlight');
-  const maxDisplay = z.unit === 'IRE' ? 100 : 255;
   const high = tab === 'highlight';
+  const zone = high ? 'highlight' : 'midtone';
+  // The highlight reaches the headroom above the ceiling (IRE past 100, codes up to 255).
+  const maxDisplay = zebraDisplayMax(z.unit, transfer, clipByte, zone);
   const ire = high ? z.highlightIRE : z.midtoneIRE;
   const enabled = high ? z.highlight : z.midtone;
-  const shown = zebraDisplayValue(ire, z.unit, transfer, clipByte);
+  const shown = zebraDisplayValue(ire, z.unit, transfer, clipByte, zone);
+  const headroom = high && z.unit === 'IRE';
   const setThreshold = (v: number) => {
-    const next = zebraIreFromDisplay(v, z.unit, transfer, clipByte);
+    const next = zebraIreFromDisplay(v, z.unit, transfer, clipByte, zone);
     set('zebra', high ? { highlightIRE: next } : { midtoneIRE: next });
   };
   return (
@@ -177,7 +184,17 @@ function ZebraMenu() {
             onChange={(v) => set('zebra', high ? { highlight: v } : { midtone: v })}
           />
           <View style={{ opacity: enabled ? 1 : 0.45 }} pointerEvents={enabled ? 'auto' : 'none'}>
-            <Slider label="Threshold" value={shown} min={0} max={maxDisplay} tone="primary" onChange={setThreshold} onEnd={setThreshold} />
+            <Slider
+              label="Threshold"
+              value={shown}
+              min={0}
+              max={maxDisplay}
+              step={headroom ? 0.1 : 1}
+              format={headroom ? zebraIreLabel : undefined}
+              tone="primary"
+              onChange={setThreshold}
+              onEnd={setThreshold}
+            />
           </View>
         </FieldSection>
         <FieldSection title="Colour">

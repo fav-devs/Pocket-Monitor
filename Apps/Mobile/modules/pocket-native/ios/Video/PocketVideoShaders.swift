@@ -66,6 +66,12 @@ static float pocket_monitor_ire(float v, float4 a) {
   return clamp((pocket_wave_level(v, a) - POCKET_CRUSH) / (POCKET_CLIPL - POCKET_CRUSH) * 100.0, 0.0, 100.0);
 }
 
+// Highlight zebra percentage: WAVE IRE that keeps going past 100 through the headroom above the
+// live ceiling, to code 255 at 100 + 100 × 0.05 / 0.9 (OpenCine `zebraHighlightPercent`).
+static float pocket_zebra_percent(float v, float4 a) {
+  return clamp((pocket_wave_level(v, a) - POCKET_CRUSH) / (POCKET_CLIPL - POCKET_CRUSH) * 100.0, 0.0, 100.0 + 500.0 / 90.0);
+}
+
 // Inverse transfer (camera code → scene linear), not clamped below zero.
 static float pocket_decode(float e, int t) {
   e = clamp(e, 0.0, 1.0);
@@ -339,7 +345,8 @@ fragment float4 pocket_picture_fragment(PocketVOut in [[stage_in]], constant Poc
     float stripe = z.w > 0.5 ? step(0.5, fract((pix.x + pix.y) / pitch)) : 1.0;
     float4 a = fx.v[P_ANCH];
     float hot = max(s.r, max(s.g, s.b));
-    float m = clamp(pocket_monitor_ire(hot, a) - z.y + 1.0, 0.0, 1.0);
+    // A threshold above 100 names a code in the headroom over the ceiling.
+    float m = clamp(pocket_zebra_percent(hot, a) - z.y + 1.0, 0.0, 1.0);
     if (z.z >= 0.0) {
       float d = abs(pocket_monitor_ire(dot(s, fx.v[P_LUMA].xyz), a) - z.z);
       m = max(m, clamp((5.0 - d) * 2.0 + 1.0, 0.0, 1.0));

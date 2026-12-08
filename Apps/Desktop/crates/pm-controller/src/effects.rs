@@ -24,7 +24,8 @@ pub type Rgb = [f32; 3];
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ZebraEffect {
-    /// Highlight threshold in monitor IRE on max(R,G,B); far above 109 means off.
+    /// Highlight threshold in monitor IRE on max(R,G,B); up to about 105.6 reaches the
+    /// headroom over the live ceiling, 200 and above means off.
     pub upper: f32,
     /// Midtone centre in monitor IRE (±5 on luma), or off.
     pub lower: Option<f32>,
@@ -310,6 +311,27 @@ fn scalars(
 
 /// Highlight IRE at or above this is the contract's "highlight off".
 const ZEBRA_OFF_IRE: f32 = 200.0;
+/// The plot's crush and clip levels (`ScopeDisplayScale.crushLevel` / `clipLevel`).
+const PLOT_CRUSH_LEVEL: f32 = 0.05;
+const PLOT_CLIP_LEVEL: f32 = 0.95;
+/// Highest zebra highlight percentage: code 255 on the plot's top edge (OpenCine `aecb190c`).
+const ZEBRA_HIGHLIGHT_CEILING_PERCENT: f32 =
+    100.0 + 100.0 * (1.0 - PLOT_CLIP_LEVEL) / (PLOT_CLIP_LEVEL - PLOT_CRUSH_LEVEL);
+
+/// The highlight zebra's code for a threshold. `code` is the core's code for the threshold
+/// capped at 100, so above 100 it is the live ceiling. Up to 100 that code is the answer; above
+/// 100 the threshold continues linearly through the headroom between the ceiling and code 255
+/// (OpenCine `zebraHighlightSignal`), so a camera's own zebra set above the white the app
+/// assumes (code 245 over a 234 ceiling) can be matched.
+fn zebra_highlight_headroom(code: f32, ire: f32) -> f32 {
+    let ceiling = code;
+    if ire <= 100.0 || ceiling >= 1.0 {
+        return code;
+    }
+    let percent = ire.min(ZEBRA_HIGHLIGHT_CEILING_PERCENT);
+    let level = PLOT_CRUSH_LEVEL + percent / 100.0 * (PLOT_CLIP_LEVEL - PLOT_CRUSH_LEVEL);
+    (ceiling + (level - PLOT_CLIP_LEVEL) / (1.0 - PLOT_CLIP_LEVEL) * (1.0 - ceiling)).min(1.0)
+}
 /// The desqueeze factors the phones offer top out at 2×; anything past 4× is a typo.
 const MAX_DESQUEEZE: f32 = 4.0;
 
@@ -343,8 +365,12 @@ pub fn feed_state(effects: &PictureEffects, body: ColorAxis) -> FeedState {
         let highlight_ire = zebra.upper;
         let midtone_ire = zebra.lower.unwrap_or(50.0);
         // Same fallback as the shell's: without the core, IRE read as a plain fraction.
-        let (highlight, midtone) = match scalars(axis, highlight_ire.min(109.0), midtone_ire) {
-            Some(s) => (s.highlight, (s.midtone, s.midtone_half)),
+        let (highlight, midtone) = match scalars(axis, highlight_ire.min(100.0), midtone_ire) {
+            // Above 100 the threshold names a code in the headroom over the ceiling.
+            Some(s) => (
+                zebra_highlight_headroom(s.highlight, highlight_ire),
+                (s.midtone, s.midtone_half),
+            ),
             None => (highlight_ire / 100.0, (midtone_ire / 100.0, 0.05)),
         };
         let highlight = (highlight_ire < ZEBRA_OFF_IRE).then_some(highlight);
@@ -592,6 +618,23 @@ mod tests {
         }
         assert_eq!(state.lut, LutSource::Off);
         assert_eq!(state.look.display, Transfer::Rec709);
+    }
+
+    #[test]
+    fn a_highlight_above_100_reaches_the_headroom_over_the_ceiling() {
+        // OpenCine `aecb190c`: a 234 ceiling; code 245 is about 102.2 % and code 255 the top.
+        let ceiling = 234.0 / 255.0;
+        let at = |ire: f32| zebra_highlight_headroom(ceiling, ire);
+        assert_eq!(at(100.0), ceiling, "nothing changes at 100");
+        assert_eq!(zebra_highlight_headroom(0.5, 90.0), 0.5);
+        assert!((at(ZEBRA_HIGHLIGHT_CEILING_PERCENT) - 1.0).abs() < 1e-6);
+        assert_eq!(at(150.0), 1.0, "never past code 255");
+        let p245 =
+            100.0 + (245.0 - 234.0) / (255.0 - 234.0) * (ZEBRA_HIGHLIGHT_CEILING_PERCENT - 100.0);
+        assert!((at(p245) * 255.0 - 245.0).abs() < 1e-3);
+        // A source whose ceiling is code 255 has no headroom.
+        assert_eq!(zebra_highlight_headroom(1.0, 104.0), 1.0);
+        assert!((ZEBRA_HIGHLIGHT_CEILING_PERCENT - (100.0 + 100.0 * 0.05 / 0.9)).abs() < 1e-4);
     }
 
     #[test]

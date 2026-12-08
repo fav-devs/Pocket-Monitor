@@ -2,7 +2,15 @@
  * Persisted option vocabularies shared by the assists (OpenCine `MonitorAssistOptions.swift`,
  * `MonitorScopeValues.swift`, `ZebraAssist`, `FocusAssist`). Raw values are stored: never rename.
  */
-import { CLIP_LEVEL, CRUSH_LEVEL, signalNative, zebraHighlightNative } from './scope';
+import {
+  CLIP_LEVEL,
+  CRUSH_LEVEL,
+  ZEBRA_HIGHLIGHT_CEILING_PERCENT,
+  signalNative,
+  zebraHighlightNative,
+  zebraHighlightPercent,
+  zebraHighlightSignal,
+} from './scope';
 import type { MonitorTransfer } from './transfer';
 
 export type Rgb = [number, number, number];
@@ -43,17 +51,44 @@ export const ZEBRA_MIDTONE_HALF_WIDTH_IRE = 5;
 /** `CIStripesGenerator` width 5 at 45°. */
 export const ZEBRA_STRIPE_WIDTH = 5;
 
-/** Operator-facing threshold in the chosen unit. */
-export function zebraDisplayValue(ire: number, unit: ZebraUnit, transfer: MonitorTransfer, clipByte: number): number {
-  if (unit === 'IRE') return Math.round(ire);
-  return Math.round(signalNative(ire, transfer, clipByte) * 255);
+/** Which zebra a threshold belongs to: only the highlight reaches the headroom above 100. */
+export type ZebraZone = 'highlight' | 'midtone';
+
+/**
+ * Highest threshold (monitor IRE) a zone takes. The highlight continues past 100 through the
+ * headroom over the live ceiling to code 255 (OpenCine `aecb190c`); the midtone stops at 100.
+ */
+export const zebraMaxIre = (zone: ZebraZone = 'midtone') => (zone === 'highlight' ? ZEBRA_HIGHLIGHT_CEILING_PERCENT : 100);
+
+/** Clamp a stored threshold to its zone's range. */
+export const clampZebraIre = (ire: number, zone: ZebraZone = 'midtone') =>
+  Number.isFinite(ire) ? Math.min(zebraMaxIre(zone), Math.max(0, ire)) : zone === 'highlight' ? ZEBRA_HIGHLIGHT_IRE : ZEBRA_MIDTONE_IRE;
+
+/**
+ * Operator-facing threshold in the chosen unit. IRE reads whole numbers up to 100 and one
+ * decimal in the highlight headroom; 0–255 is the code the threshold names.
+ */
+export function zebraDisplayValue(ire: number, unit: ZebraUnit, transfer: MonitorTransfer, clipByte: number, zone: ZebraZone = 'midtone'): number {
+  const v = clampZebraIre(ire, zone);
+  if (unit === 'IRE') return v > 100 ? Math.round(v * 10) / 10 : Math.round(v);
+  if (zone === 'highlight' && v > 100) return Math.round(zebraHighlightSignal(v, transfer, clipByte) * 255);
+  return Math.round(signalNative(v, transfer, clipByte) * 255);
 }
 
-/** Inverse of `zebraDisplayValue`: a 0-255 code back onto the monitor IRE axis. */
-export function zebraIreFromDisplay(value: number, unit: ZebraUnit, transfer: MonitorTransfer, clipByte: number): number {
-  if (unit === 'IRE') return Math.min(100, Math.max(0, value));
-  // Bisection on the monotone signalNative.
+/** The slider's top in the chosen unit. */
+export function zebraDisplayMax(unit: ZebraUnit, transfer: MonitorTransfer, clipByte: number, zone: ZebraZone = 'midtone'): number {
+  return zebraDisplayValue(zebraMaxIre(zone), unit, transfer, clipByte, zone);
+}
+
+/** Inverse of `zebraDisplayValue`: a value in the chosen unit back onto the monitor IRE axis. */
+export function zebraIreFromDisplay(value: number, unit: ZebraUnit, transfer: MonitorTransfer, clipByte: number, zone: ZebraZone = 'midtone'): number {
+  if (unit === 'IRE') return clampZebraIre(value, zone);
   const target = Math.min(255, Math.max(0, value)) / 255;
+  // A highlight code above the live ceiling names a percentage in the headroom.
+  if (zone === 'highlight' && target > signalNative(100, transfer, clipByte) && clipByte < 255) {
+    return Math.round(zebraHighlightPercent(target, transfer, clipByte) * 100) / 100;
+  }
+  // Bisection on the monotone signalNative.
   let lo = 0;
   let hi = 100;
   for (let i = 0; i < 30; i++) {
