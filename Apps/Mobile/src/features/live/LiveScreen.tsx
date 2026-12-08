@@ -388,7 +388,8 @@ export default function LiveScreen() {
         const tool = ({ zebra: 'ZEBRA', peaking: 'PEAK', lut: 'LUT', mirror: 'MIRROR', level: 'LEVEL', ev: 'EV', guides: 'GUIDES' } as const)[a];
         const store = useAssists.getState();
         store.toggle(tool, 'live');
-        stableNotice(`${tool} ${store.isOn(tool, 'live') ? 'off' : 'on'}`);
+        // `isOn` reads the store as it is now, after the toggle.
+        stableNotice(`${tool} ${store.isOn(tool, 'live') ? 'on' : 'off'}`);
       },
       toggleFocusLock: () => {
         toggleFocusLock();
