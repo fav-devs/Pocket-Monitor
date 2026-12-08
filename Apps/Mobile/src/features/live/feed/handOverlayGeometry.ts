@@ -4,6 +4,7 @@
  * mirrored with the picture) for `HandViewOverlay`. Pure, so it is tested without React.
  */
 import type { DesktopHandOverlay } from '@/camera/desktop/gestures';
+import { withKeyHint } from '@/components/a11y';
 
 export interface Size {
   width: number;
@@ -110,9 +111,9 @@ export function overlayShapes(overlay: DesktopHandOverlay | null, size: Size, mi
   };
 }
 
-/** The hand view's status line. */
-export function overlayStatus(overlay: DesktopHandOverlay | null, gesturesOn: boolean): string {
-  if (!gesturesOn || !overlay || overlay.source === 'off') return 'Hand view · gestures off (J)';
+/** The hand view's status line. `keyboard`: name the `J` key (the desktop app only). */
+export function overlayStatus(overlay: DesktopHandOverlay | null, gesturesOn: boolean, keyboard = false): string {
+  if (!gesturesOn || !overlay || overlay.source === 'off') return withKeyHint('Hand view · gestures off', 'J', keyboard);
   if (overlay.source === 'webcam') return `Hand view · webcam${overlay.status ? ` · ${overlay.status}` : ''}`;
   const seen = overlay.hands.length ? '' : ' · no hand';
   return `Hand view${overlay.status ? ` · ${overlay.status}` : ''}${seen}`;

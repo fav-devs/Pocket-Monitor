@@ -8,7 +8,7 @@ import { useMemo } from 'react';
 import { Text, View } from 'react-native';
 import Svg, { Circle, Line, Rect } from 'react-native-svg';
 import { useDesktopGestures } from '@/camera/desktop/gestures';
-import { useDesktopInput } from '@/camera/desktop/input';
+import { desktopInput, useDesktopInput } from '@/camera/desktop/input';
 import { fonts } from '@/constants/theme';
 import { useAssists } from '@/state/assists';
 import { onVideo } from '../chrome/primitives';
@@ -100,7 +100,7 @@ export function HandViewOverlay({ picture }: { picture: PictureRect }) {
         </Text>
       ))}
       <View style={{ position: 'absolute', left: 12, top: 12, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: onVideo.pill }}>
-        <Text style={{ fontFamily: fonts.medium, fontSize: 12, color: onVideo.ink }}>{overlayStatus(overlay, gesturesOn)}</Text>
+        <Text style={{ fontFamily: fonts.medium, fontSize: 12, color: onVideo.ink }}>{overlayStatus(overlay, gesturesOn, desktopInput())}</Text>
       </View>
     </View>
   );

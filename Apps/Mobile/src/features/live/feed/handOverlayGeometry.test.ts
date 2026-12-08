@@ -62,6 +62,11 @@ describe('the hand view on the picture', () => {
     expect(overlayStatus(overlay, true)).toBe('Hand view · GPU 9 ms');
     expect(overlayStatus({ ...overlay, hands: [] }, true)).toBe('Hand view · GPU 9 ms · no hand');
     expect(overlayStatus({ ...overlay, source: 'webcam', status: 'Integrated Camera' }, true)).toBe('Hand view · webcam · Integrated Camera');
-    expect(overlayStatus(overlay, false)).toBe('Hand view · gestures off (J)');
+    expect(overlayStatus(overlay, false, true)).toBe('Hand view · gestures off (J)');
+  });
+
+  it('names the key only where a keyboard drives the app', () => {
+    expect(overlayStatus(overlay, false)).toBe('Hand view · gestures off');
+    expect(overlayStatus(null, true, false)).toBe('Hand view · gestures off');
   });
 });
