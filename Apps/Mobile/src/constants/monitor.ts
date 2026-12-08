@@ -29,7 +29,8 @@ export const monitorStrip = '#000000';
  * monitor is dark whatever the app theme, so panels use these fixed values, not the theme.
  */
 export const monitorPanel = {
-  fill: 'rgba(20,20,20,0.92)',
+  /** Opaque: nothing behind a panel (strip icons, readouts, the picture) may show through it. */
+  fill: '#141414',
   /** A row's hairline and a value button's outline. */
   hairline: 'rgba(255,255,255,0.09)',
   outline: 'rgba(255,255,255,0.78)',

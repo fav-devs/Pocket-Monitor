@@ -2,12 +2,14 @@ import { Cancel01Icon } from '@hugeicons/core-free-icons';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Animated, Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { Icon } from '@/components/icon';
+import { useReduceMotion } from '@/components/reduce-motion';
 import { monitorPanel as P } from '@/constants/monitor';
 import type { MonitorSheetPlacement } from '../layout/fieldMonitorLayout';
 
 /**
  * A compact dark panel docked against the leading strip (Mimo's exposure, format and settings
- * panels): `rgba(20,20,20,0.92)`, rounded only on its open side, plain rows. Landscape docks it
+ * panels): opaque `#141414`, rounded only on its open side, plain rows. It covers whatever is
+ * under it (strip icons, the readout, the picture) and takes every touch that lands on it. Landscape docks it
  * at `placement.dock`; portrait lays it under the picture from `placement.topInset`. It sits in
  * the screen's own tree, so it drives whatever camera the surrounding scope holds.
  */
@@ -37,10 +39,13 @@ export function MonitorPanel({
   onClose?: () => void;
 }) {
   const { width: winW, height: winH } = useWindowDimensions();
+  const reduceMotion = useReduceMotion();
   const t = useRef(new Animated.Value(visible ? 1 : 0)).current;
   useEffect(() => {
-    Animated.timing(t, { toValue: visible ? 1 : 0, duration: 160, useNativeDriver: Platform.OS !== 'web' }).start();
-  }, [visible, t]);
+    // Reduce Motion: the panel is simply there, no slide or fade.
+    if (reduceMotion) t.setValue(visible ? 1 : 0);
+    else Animated.timing(t, { toValue: visible ? 1 : 0, duration: 160, useNativeDriver: Platform.OS !== 'web' }).start();
+  }, [visible, t, reduceMotion]);
   if (!visible) return null;
 
   const dock = placement.dock;
@@ -65,8 +70,7 @@ export function MonitorPanel({
     ? { transform: [{ translateX: t.interpolate({ inputRange: [0, 1], outputRange: [-16, 0] }) }] }
     : { transform: [{ translateY: t.interpolate({ inputRange: [0, 1], outputRange: [24, 0] }) }] };
   const maxH = dock ? dock.bottom - dock.top : winH - placement.topInset - (placement.bottomInset ?? 0) - (onClose ? 32 : 0);
-  // Under the picture the panel covers other controls, so it is near-opaque there.
-  const fill = dock ? P.fill : 'rgba(20,20,20,0.98)';
+  const fill = P.fill;
   const closeKey =
     !dock && onClose ? (
       <View style={{ height: 32, alignItems: 'flex-end', justifyContent: 'center', paddingHorizontal: 6 }}>
@@ -80,6 +84,8 @@ export function MonitorPanel({
       testID={testID}
       accessibilityLabel={label}
       accessibilityViewIsModal={false}
+      // A touch on the panel's empty space stops here: it never reaches the picture or chrome under it.
+      onStartShouldSetResponder={() => true}
       style={[{ position: 'absolute', backgroundColor: fill, overflow: 'hidden', opacity: t, maxWidth: winW }, frame, slide]}
     >
       {closeKey}
