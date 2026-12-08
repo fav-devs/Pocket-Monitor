@@ -85,9 +85,9 @@ The owner asked for these three items to be built. Each row says what was there 
 | --- | --- | --- | --- |
 | Live streaming over RTMPS from the phone | OpenCine / OpenPocketCine app work | New encode and publish pipeline on iOS and Android | L |
 | Camera's own livestream (1080p from the camera) | OpenCine `c2970bf8`, `39c6c232` | TS commands already exist (`src/core/commands/livestream.ts`). Needs setup UI and state. | M |
-| Exposure and white balance presets card | OpenCine `473c5c89`, OpenPocketCine `b804bcb` | New card, storage and recall | M |
-| Zoom panel: ruler, presets, timed ramp and smooth zoom | OpenCine `f944748e` and the monitor-ui zoom ruler commits | New control surface | M |
-| Looping motion programs with linear zoom | OpenPocketCine #387 `5b7834c` | Extends the motion editor | M |
+| Exposure and white balance presets card | OpenCine `473c5c89`, OpenPocketCine `b804bcb` | **Built** (`9f87ca3`). Phones, web demo and desktop (shared web UI): a Presets row in the exposure panel. Save names the current mode, ISO, ISO limit, shutter, aperture, EV, white balance and tint; a tap recalls; a long-press offers Update and Delete. Up to 12 per camera model, persisted (`pm.cameraPresets.v1`). Recall writes only what differs, in upstream's order, and reports unchanged, skipped and refused values with upstream's copy (`src/core/presets/exposurePreset.ts`). | M |
+| Zoom panel: ruler, presets, timed ramp and smooth zoom | OpenCine `f944748e` and the monitor-ui zoom ruler commits | **Built** (`e247d7d`). The zoom dial (hold the zoom chip) already had the per-model ruler (Pocket 4 Pro to 18x), three presets and a preset ramp. Added: smooth hold-to-zoom (Slow, Normal, Fast) and a timed A/B ramp (0.5 to 60 s, A to B or B to A, progress and Stop). Preset taps and ramps use upstream's `NativeProgramZoom` and `MonitorZoomPresets` rules (`src/core/zoom/zoomRamp.ts`). Desktop: `+`, `-` and `0` still zoom in Rust and stop a ramp in flight. | M |
+| Looping motion programs with linear zoom | OpenPocketCine #387 `5b7834c` | **Built** (`e82c69e`). Motion Control: Loop Off, Ping-pong or Repeat for 2 to 10 passes or until Stop, and a Zoom track that follows each point's saved zoom linearly (50 ms, distinct lens samples; refused in D-Log2, past the format's longest stop or without a zoom readout). Phones (`NativeCameraSession`), the web demo, and the desktop natively (`pm-controller` `move_loop.rs`, `moves.rs` continued passes). Rules in `src/core/gimbal/loop.ts` and `zoomPath.ts`, see [programmed moves](programmed-moves.md#loops-and-the-zoom-track). | M |
 | Level gauges and double-tap world leveling | OpenPocketCine #419 `07384f8` | **Built** (`e42b5c4`). Phones and web demo: LEVEL reads the `0x04/0x05` world attitude (`src/core/gimbal/worldLevel.ts`), with the plumb bubble and "No level data" when stale. Double-tap level (Settings, default Recenter as upstream) makes one timed move to the nearest world target. Desktop: the status ABI carries no attitude, so LEVEL shows "No level data". `N` toggles LEVEL. | M |
 | Camera-native vertical EV meter | OpenPocketCine #411 `000b31c` | **Present** before this wave: `meteredEv` decode, the EV assist toggle and the movable `evMeter` item. `U` toggles it (`fdc8c0c`). Desktop: the Swift core does not expose `meteredEv` yet, so it falls back to picture stops. | S |
 | Long-press focus lock | OpenPocketCine `efc1270` | **Built** (`fdc8c0c`). A long-press on the focus box locks it, and a lock badge appears. To unlock: tap the badge, long-press again or press `B`. Taps elsewhere on the picture no longer move focus. App-side only, with no camera command (upstream works the same way). | S |
@@ -129,3 +129,8 @@ The owner asked for these three items to be built. Each row says what was there 
   stop the ladder before the UDP rebuild.
 - Phone DUML batches on iOS and Android: live status, tracking, the media list and SET replies
   arrive in order and on time.
+- Exposure presets: recall from Auto into M and back on a body, and the skipped or refused
+  report when a value is outside the current format.
+- Zoom panel: smooth zoom speeds and the timed A/B ramp on a body (phones and desktop).
+- Looping moves: ping-pong without a stop at the turnaround, repeat back through A, and the
+  zoom track's lens samples during a take (phones and desktop).

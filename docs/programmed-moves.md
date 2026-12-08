@@ -2,8 +2,9 @@
 
 Status: **experimental; physical timing and positional accuracy are not qualified**.
 The portable `GimbalMoveEngine` and the Android implementation control pan and
-tilt on a fixed camera body. Roll, translation and zoom are outside the path.
-Saved zoom values do not cause zoom SETs during a take.
+tilt on a fixed camera body. Roll and translation are outside the path. Each point
+keeps the zoom it was set at; with **Zoom track** on and saved amounts that differ, the
+lens follows them in a straight line per leg (see [Loops and the zoom track](#loops-and-the-zoom-track)).
 
 ## Desktop
 
@@ -136,13 +137,38 @@ Pausing interrupts qualification of any waypoint whose verification window was
 still pending. Such a waypoint is not recorded as verified; subsequent waypoint
 checks remain strict. A paused take is not an uninterrupted timing qualification.
 
+## Loops and the zoom track
+
+Ported from OpenPocketCine #387 (`5b7834c`, Apache-2.0): `GimbalMoveEngine.turnAround`,
+`GimbalZoomPath` and `GimbalProgramZoom`. The rules live in `src/core/gimbal/loop.ts` and
+`zoomPath.ts` on phones and the web demo, and in `pm-controller` `move_loop.rs` on the
+desktop, with the same vectors.
+
+- **Loop**: Off, Ping-pong or Repeat, for ×2, ×3, ×4, ×5, ×10 passes or ∞ (until Stop).
+  Ping-pong reverses at the timed end of each pass: C→B→A with the leg durations swapped,
+  or B→A. There is no dwell and no preparation at a turnaround. Repeat runs A→B(→C) again
+  and goes back to A through the usual approach and hold. The readout shows the pass
+  (`Pass 2 / 3`; desktop `MOVE · PASS 2/3 · B→A …`). Only the last pass gets the final
+  position check.
+- **Zoom track** (default on): each point saves the camera's zoom when it is set. When the
+  saved amounts differ, preparation sends A's zoom, the take sends lens samples at most
+  every 50 ms, only when the lens position (217 per 1×) changes, and each pass ends on its
+  exact end amount. Each sample looks 50 ms ahead but never past the end of its leg, so B's
+  amount is visited even when the curve rounds B. Equal amounts send no zoom at all.
+- **Preflight**: a zooming take does not start in D-Log2, when a saved amount is past the
+  current format's longest stop, or before the camera has reported its colour mode and zoom.
+  The upstream messages are kept.
+- Desktop: Pause stops the zoom track's clock too. After Resume the remaining leg is
+  re-timed in tenths, so lens and motion can differ by up to 0.1 s.
+
 ## Performance
 
 Native targets bypass the held-stick stream, which is rested before a move.
 Manual and head-tracking stick control retain their existing 25 Hz pump. The
 40 Hz ACK queue remains unchanged. Motion supervision and waypoint overlays
-run at up to 25 Hz; session progress remains 5 Hz without a debug overlay. No extra GET loop, zoom SET,
-decoder reset or live-view enable is introduced. See [performance](PERFORMANCE.md).
+run at up to 25 Hz; session progress remains 5 Hz without a debug overlay. No extra GET loop,
+decoder reset or live-view enable is introduced. Zoom SETs go out only for a zoom track
+(above), at most every 50 ms. See [performance](PERFORMANCE.md).
 
 ## Evidence and qualification
 

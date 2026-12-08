@@ -58,6 +58,10 @@ repeats belong only to `connection/feedWatchdog.ts`.
 | `gimbal/reach.ts` | OpenCineDJI `GimbalReach.swift`, `GimbalNativePitchWire` | done |
 | `gimbal/stick.ts` | `GimbalStick`, `GimbalStickMapping` | done, tested (touch/tap mapping not ported) |
 | `gimbal/program.ts` | OpenCineMotion `GimbalProgram.swift`, `GimbalProgramCurve.swift` | done, tested; `GimbalMoveEngine` playback not ported |
+| `gimbal/loop.ts` | OpenPocketCine #387 `5b7834c` (`GimbalMoveEngine.turnAround`, the program loop) | done, tested; ping-pong as upstream, repeat count and repeat mode are Pocket Monitor's |
+| `gimbal/zoomPath.ts` | OpenPocketCine #387 `GimbalZoomPath`, `GimbalProgramZoom` (preflight, distinct 50 ms lens dispatch) | done, tested (upstream vectors) |
+| `zoom/zoomRamp.ts` | OpenCine `f944748e` `NativeProgramZoom`, `MonitorZoomPresets` (slots, ramp choices, targets) | done, tested (upstream vectors); timed A/B ramp and smooth zoom speeds are Pocket Monitor's |
+| `presets/exposurePreset.ts` | OpenCine `473c5c89` / OpenPocketCine `b804bcb` `CameraSettingsPreset` (capture, recall order, outcomes, copy, per-model scope) | done, tested |
 | `gimbal/nativeTargetStream.ts` | OpenCineDJI `GimbalNativeTargetStream.swift`, `GimbalParamPoll` | done, tested |
 | `gimbal/headTrack.ts` | OpenCineMotion `HeadTrack.swift`, `HeadTrackNative.swift` | done, tested |
 | `gimbal/gamepad.ts` | `GamepadOperator.swift` (mapping only) | done, tested |
