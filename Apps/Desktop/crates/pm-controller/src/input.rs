@@ -27,7 +27,7 @@ use crate::pad::{PadAction, PadButton, REST as PAD_REST};
 use crate::prefs::Prefs;
 use crate::presets::{self, Presets, RECALL_SECONDS};
 use crate::tracking::{PointerPhase, Tracker};
-use crate::zoom::{self, ZoomHop, ZoomNote, ZoomPolicy, ZoomRules, ZoomWrite};
+use crate::zoom::{self, ZoomHop, ZoomNote, ZoomPolicy, ZoomRules, ZoomWrite, LENS_MAX_FACTOR};
 
 /// Hold-to-zoom (triggers, `zoomBy`) writes the dial at most this often; the mailbox
 /// pipelines the dial at 20 Hz, so faster would only be coalesced away.
@@ -315,7 +315,7 @@ impl LiveInput {
     /// pose fresh, and a zoom held for the D-Log2 hop goes once the hop is reported.
     pub fn set_status(&mut self, status: Status, now: f64) -> Vec<Command> {
         if let Some(hundredths) = status.zoom_hundredths {
-            self.zoom = (f64::from(hundredths) / 100.0).clamp(1.0, 12.0);
+            self.zoom = (f64::from(hundredths) / 100.0).clamp(1.0, LENS_MAX_FACTOR);
         }
         if status.gimbal_attitude_seq != self.attitude_seq {
             self.attitude_seq = status.gimbal_attitude_seq;
@@ -663,7 +663,7 @@ impl LiveInput {
         // pinning every zoom to 1×.
         let clamp = |factor: f64| {
             if self.model_id < 0 && !self.zoom_rules.can_zoom() {
-                factor.clamp(1.0, 12.0)
+                factor.clamp(1.0, LENS_MAX_FACTOR)
             } else {
                 self.zoom_rules.clamp(factor)
             }
@@ -746,7 +746,7 @@ impl LiveInput {
         }
         self.zoom_hold_at = Some(now);
         let max = if self.model_id < 0 && !self.zoom_rules.can_zoom() {
-            12.0
+            LENS_MAX_FACTOR
         } else {
             self.zoom_rules.max()
         };
@@ -1180,7 +1180,7 @@ impl LiveInput {
                     return Vec::new();
                 }
                 let max = if self.model_id < 0 && !self.zoom_rules.can_zoom() {
-                    12.0
+                    LENS_MAX_FACTOR
                 } else {
                     self.zoom_rules.max()
                 };

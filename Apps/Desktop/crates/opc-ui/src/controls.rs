@@ -57,9 +57,10 @@ pub enum Action {
     Quit,
 }
 
-/// The lens's whole range; the body's own stops narrow it.
+/// The lens's whole range (18× on the Pocket 4 Pro since its November 2026 firmware);
+/// the body's own stops narrow it.
 const ZOOM_MIN: f64 = 1.0;
-const ZOOM_MAX: f64 = 12.0;
+const ZOOM_MAX: f64 = 18.0;
 /// Gimbal stick centre and throw, in the camera's own units.
 pub const STICK_CENTRE: u16 = 1024;
 pub const STICK_THROW: u16 = 400;
@@ -284,7 +285,7 @@ mod tests {
     fn a_zoom_the_lens_does_not_have_is_clamped_not_believed() {
         let mut controls = Controls::new();
         controls.set_zoom(99.0);
-        assert_eq!(controls.zoom(), 12.0);
+        assert_eq!(controls.zoom(), 18.0);
         controls.set_zoom(0.1);
         assert_eq!(controls.zoom(), 1.0);
     }

@@ -10,6 +10,11 @@
 
 use opc_camera::Command;
 
+/// The longest zoom the lens scale encodes (`CamFov.maxFactor`): 18× on the Pocket 4 Pro
+/// since DJI's November 2026 firmware, 12× before it. Older firmware clamps an over-ask
+/// and reports its real lens back (upstream OpenCine c6b0f97e).
+pub const LENS_MAX_FACTOR: f64 = 18.0;
+
 /// What a zoom write needs before it can go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hop {
@@ -90,7 +95,7 @@ impl ZoomPolicy for Assumed {
         _resolution: Option<u8>,
         _shooting_mode: Option<i32>,
     ) -> Vec<f64> {
-        vec![1.0, 3.0, 6.0, 12.0]
+        vec![1.0, 3.0, 6.0, 12.0, 18.0]
     }
 
     fn hop(&self, factor: f64, color_mode: Option<u8>, recording: bool) -> Hop {
@@ -340,10 +345,12 @@ mod tests {
         assert!(rules.refresh(&Assumed, 0x20, None, None));
         assert_eq!(rules.next(1.0), 3.0);
         assert_eq!(rules.next(4.0), 6.0);
-        assert_eq!(rules.next(12.0), 1.0, "wraps from the top");
+        assert_eq!(rules.next(12.0), 18.0);
+        assert_eq!(rules.next(18.0), 1.0, "wraps from the top");
+        assert_eq!(rules.previous(18.0), 12.0);
         assert_eq!(rules.previous(12.0), 6.0);
         assert_eq!(rules.previous(1.0), 1.0);
-        assert_eq!(rules.clamp(40.0), 12.0);
+        assert_eq!(rules.clamp(40.0), 18.0);
         assert!(
             !rules.refresh(&Assumed, 0x20, None, None),
             "same body, no change"

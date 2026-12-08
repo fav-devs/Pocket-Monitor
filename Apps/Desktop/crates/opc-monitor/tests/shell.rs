@@ -732,7 +732,7 @@ fn zoom_follows_the_body_rather_than_fighting_it() {
         zoom_hundredths: Some(400),
         ..Status::default()
     });
-    // Pocket 4 Pro stops are 1 / 3 / 6 / 12: from 4× the next is 6×.
+    // Pocket 4 Pro stops are 1 / 3 / 6 / 12 / 18: from 4× the next is 6×.
     assert_eq!(
         sent(&shell.press(Key::Char('='), 0.0)),
         [Command::ZoomJump(6.0)],
@@ -746,7 +746,7 @@ fn zoom_follows_the_body_rather_than_fighting_it() {
         sent(&shell.press(Key::Char('0'), 0.0)),
         [Command::ZoomJump(1.0)]
     );
-    assert_eq!(shell.zoom_stops(), [1.0, 3.0, 6.0, 12.0]);
+    assert_eq!(shell.zoom_stops(), [1.0, 3.0, 6.0, 12.0, 18.0]);
 }
 
 #[test]

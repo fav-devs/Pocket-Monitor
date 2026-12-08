@@ -266,7 +266,7 @@ fn zoom_follows_the_body_rather_than_fighting_it() {
         input.key_down(Key::Char('0'), false, 0.0),
         [Command::ZoomJump(1.0)]
     );
-    assert_eq!(input.zoom_stops(), [1.0, 3.0, 6.0, 12.0]);
+    assert_eq!(input.zoom_stops(), [1.0, 3.0, 6.0, 12.0, 18.0]);
 }
 
 #[cfg(not(opc_core_linked))]
@@ -333,7 +333,7 @@ fn the_dial_clamps_to_the_bodys_range_and_zoom_by_streams_at_20_hz() {
     input.set_status(Status::default(), 0.0);
     assert_eq!(
         input.zoom_write(ZoomWrite::Slider(40.0), 0.0),
-        [Command::ZoomFactor(12.0)]
+        [Command::ZoomFactor(18.0)]
     );
     input.set_status(
         Status {
@@ -1062,7 +1062,7 @@ fn an_unknown_body_keeps_the_lens_range_rather_than_pinning_zoom_to_one() {
     );
     assert_eq!(
         input.zoom_write(ZoomWrite::Slider(40.0), 0.1),
-        [Command::ZoomFactor(12.0)]
+        [Command::ZoomFactor(18.0)]
     );
 }
 
