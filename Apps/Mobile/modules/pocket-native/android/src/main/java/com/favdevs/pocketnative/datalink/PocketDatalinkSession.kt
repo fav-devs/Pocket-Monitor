@@ -16,6 +16,7 @@ import java.net.Socket
 import java.net.SocketTimeoutException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -49,7 +50,8 @@ internal class PocketDatalinkSession(
   private val listener: Listener,
 ) {
   interface Listener {
-    fun datalinkDuml(sessionId: String, bytes: ByteArray)
+    /** DUML frames back to back in arrival order, and their lengths ([DumlBatcher]). */
+    fun datalinkDumlBatch(sessionId: String, bytes: ByteArray, lengths: IntArray)
     fun datalinkState(sessionId: String, state: String, error: String?)
     fun datalinkStats(sessionId: String, stats: Map<String, Any?>)
   }
@@ -72,6 +74,11 @@ internal class PocketDatalinkSession(
   private var ackThread: Thread? = null
   private var pokeThread: Thread? = null
   private val tx: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "pocket.datalink.tx") }
+  /** Fires the deferred DUML batch flush; idle unless frames arrive faster than one batch per 16 ms. */
+  private val dumlTimer: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
+    Thread(r, "pocket.datalink.duml").also { it.isDaemon = true }
+  }
+  private val duml = DumlBatcher(dumlTimer) { bytes, lengths -> listener.datalinkDumlBatch(id, bytes, lengths) }
   private val video: ExecutorService = Executors.newSingleThreadExecutor { r ->
     Thread({
       Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY)
@@ -309,7 +316,7 @@ internal class PocketDatalinkSession(
       return
     }
 
-    for (frame in DumlWire.scanFrames(d, length)) listener.datalinkDuml(id, frame)
+    duml.offer(DumlWire.scanFrames(d, length))
   }
 
   // MARK: - ACK pump + stats
@@ -499,6 +506,7 @@ internal class PocketDatalinkSession(
     video.shutdown()
     runCatching { video.awaitTermination(300, TimeUnit.MILLISECONDS) }
     forceState("closed", null)
+    dumlTimer.shutdownNow()
   }
 
   // MARK: - State
@@ -510,11 +518,14 @@ internal class PocketDatalinkSession(
       if (closed.get() || next == state) return
       state = next
     }
+    // Frames that arrived before this change reach JS before it.
+    duml.flush()
     listener.datalinkState(id, next, error)
   }
 
   private fun forceState(next: String, error: String?) {
     synchronized(stateLock) { state = next }
+    duml.flush()
     listener.datalinkState(id, next, error)
   }
 

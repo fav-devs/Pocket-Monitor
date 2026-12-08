@@ -88,8 +88,8 @@ One session per `sessionId`. `open` resolves when the UDP socket is ready; it do
    header + routing header (`udpSeq += 8`, `cmdCounter += 1`). Frames sent before admission are
    dropped (logged).
 6. Inbound: every non-video datagram updates the ACK windows and is scanned for CRC-valid DUML
-   frames → one `onDuml` per frame. pktType `0x02` feeds group 0 and, when `attachVideo` was
-   called, the depacketizer.
+   frames → `onDumlBatch` (frames back to back plus their lengths; see "DUML batches" below).
+   pktType `0x02` feeds group 0 and, when `attachVideo` was called, the depacketizer.
 7. **Native never sends `0x09/0xa8` or any command on its own** — only window ACKs. Enable-once and
    every repeat belong to JS / the watchdog.
 
@@ -107,7 +107,23 @@ once seen. The pump is silent until admission. It runs at `ackHz` (40):
   absolute deadlines (`LockSupport.parkNanos`), no burst after a stall. Writes serialize on one
   send lock; JS writes go through a single-thread `pocket.datalink.tx` executor.
 
-Neither depends on the JS thread. `onStats` (1 Hz) reports the measured `ackHz`.
+Neither depends on the JS thread. `onStats` (1 Hz) reports the measured `ackHz`, and
+`lastIrapAgeMs`: ms since the last access unit with an IRAP / IDR slice (-1 when none), which the
+feed watchdog reads as `secondsSinceLastIrap` (OpenPocketCine #443/#459).
+
+#### DUML batches
+
+Native no longer wakes JS once per DUML frame (spirit of OpenCine `4503d2dd`). `PocketDumlBatcher`
+(iOS, on the session queue) and `DumlBatcher` (Android, receive thread plus a
+`pocket.datalink.duml` timer) follow the policy in `src/dumlBatch.ts` (`DumlCoalescer`, where it
+is tested): a datagram's frames travel together in arrival order, nothing is dropped; at most one
+batch per 16 ms, sent at once after a quiet interval, so the worst added latency is 16 ms; a batch
+of 64 frames or 64 KiB goes at once; pending frames are flushed before every `onState` and on
+close. The JS export `PocketDatalink` hands every `onDuml` listener the frames of each batch one by
+one (`withDumlBatches`), so session code is unchanged and an older native build that still emits
+`onDuml` works too. Modelled rates (`dumlBatch.test.ts`, every push in its own datagram, an
+estimate rather than a capture): 86 frames/s → 60 events/s; 256 frames/s → 62.5 events/s; a
+300-frame media-list burst → 9 events.
 
 #### Video
 

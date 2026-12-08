@@ -117,6 +117,17 @@ export interface DatalinkFrame {
   bytes: Uint8Array;
 }
 
+/**
+ * `onDumlBatch`: DUML frames back to back in arrival order, and their lengths. Native emits these
+ * (at most one per 16 ms, see `dumlBatch.ts`); the `PocketDatalink` export hands an `onDuml`
+ * listener their frames one by one, so JS code never subscribes to this directly.
+ */
+export interface DatalinkFrameBatch {
+  sessionId: string;
+  bytes: Uint8Array;
+  lengths: number[];
+}
+
 export interface DatalinkStateEvent {
   sessionId: string;
   state: 'opening' | 'handshaking' | 'open' | 'stalled' | 'closed' | 'failed';
@@ -133,8 +144,12 @@ export interface PocketDatalinkNativeModule {
   /** Route video payloads of this session into the native decoder (PocketVideo). */
   attachVideo(sessionId: string, codec: 'hevc' | 'avc'): void;
   detachVideo(sessionId: string): void;
-  /** Event names: 'onDuml', 'onState', 'onStats'. */
+  /**
+   * Event names: 'onDuml', 'onDumlBatch', 'onState', 'onStats'. Through the `PocketDatalink` export,
+   * an `onDuml` listener receives every frame, whether native sent it alone or in a batch.
+   */
   addListener(event: 'onDuml', cb: (e: DatalinkFrame) => void): { remove(): void };
+  addListener(event: 'onDumlBatch', cb: (e: DatalinkFrameBatch) => void): { remove(): void };
   addListener(event: 'onState', cb: (e: DatalinkStateEvent) => void): { remove(): void };
   addListener(event: 'onStats', cb: (e: DatalinkStats) => void): { remove(): void };
 }

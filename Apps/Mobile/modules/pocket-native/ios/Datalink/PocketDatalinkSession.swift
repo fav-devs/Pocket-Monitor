@@ -4,7 +4,8 @@ import os
 
 /// What a session hands its owner. Called on the session's datalink queue.
 protocol PocketDatalinkSessionDelegate: AnyObject {
-  func datalinkSession(_ session: PocketDatalinkSession, didReceiveDuml frame: Data)
+  /// DUML frames back to back in arrival order, and their lengths (`PocketDumlBatcher`).
+  func datalinkSession(_ session: PocketDatalinkSession, didReceiveDumlBatch bytes: Data, lengths: [Int])
   func datalinkSession(_ session: PocketDatalinkSession, didChangeState state: String, error: String?)
   func datalinkSession(_ session: PocketDatalinkSession, didReport stats: PocketDatalinkSession.Stats)
 }
@@ -82,6 +83,11 @@ final class PocketDatalinkSession: @unchecked Sendable {
   private let videoQ: DispatchQueue
   private let log = Logger(subsystem: "pocket-native", category: "datalink")
   weak var delegate: PocketDatalinkSessionDelegate?
+  /// Inbound DUML frames to JS, at most one batch per display frame (`q`).
+  private lazy var dumlBatcher = PocketDumlBatcher(queue: q, now: { Self.now() }) { [weak self] bytes, lengths in
+    guard let self else { return }
+    self.delegate?.datalinkSession(self, didReceiveDumlBatch: bytes, lengths: lengths)
+  }
 
   // ---- state below is touched on `q` only ----
   private var conn: NWConnection?
@@ -540,9 +546,7 @@ final class PocketDatalinkSession: @unchecked Sendable {
   }
 
   private func emitFrames(_ d: [UInt8]) {
-    for frame in PocketDumlWire.scanFrames(d) {
-      delegate?.datalinkSession(self, didReceiveDuml: Data(frame))
-    }
+    dumlBatcher.offer(PocketDumlWire.scanFrames(d))
   }
 
   // MARK: - Video routing
@@ -607,6 +611,8 @@ final class PocketDatalinkSession: @unchecked Sendable {
 
   private func forceState(_ next: String, error: String?) {
     state = next
+    // Frames that arrived before this change reach JS before it.
+    dumlBatcher.flush()
     delegate?.datalinkSession(self, didChangeState: next, error: error)
   }
 }

@@ -21,8 +21,12 @@ class PocketDatalinkModule : Module(), PocketDatalinkSession.Listener {
   private val sessions = ConcurrentHashMap<String, PocketDatalinkSession>()
   private val pendingVideo = ConcurrentHashMap<String, PocketVideoCodec>()
 
+  /** One frame per event: what older builds emitted. Kept in the contract; this build emits batches. */
   @Event("onDuml")
   val onDuml: io.github.expo.modules.v2.events.Event<Map<String, Any?>> = event()
+
+  @Event("onDumlBatch")
+  val onDumlBatch: io.github.expo.modules.v2.events.Event<Map<String, Any?>> = event()
 
   @Event("onState")
   val onState: io.github.expo.modules.v2.events.Event<Map<String, Any?>> = event()
@@ -96,8 +100,8 @@ class PocketDatalinkModule : Module(), PocketDatalinkSession.Listener {
 
   // MARK: - PocketDatalinkSession.Listener (datalink threads)
 
-  override fun datalinkDuml(sessionId: String, bytes: ByteArray) {
-    onDuml.emit(mapOf("sessionId" to sessionId, "bytes" to bytes))
+  override fun datalinkDumlBatch(sessionId: String, bytes: ByteArray, lengths: IntArray) {
+    onDumlBatch.emit(mapOf("sessionId" to sessionId, "bytes" to bytes, "lengths" to lengths.toList()))
   }
 
   override fun datalinkState(sessionId: String, state: String, error: String?) {

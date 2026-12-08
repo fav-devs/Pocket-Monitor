@@ -22,6 +22,14 @@ struct PocketDatalinkFrameEvent {
   var bytes: Data
 }
 
+/// `onDumlBatch`: DUML frames back to back in arrival order, and their lengths.
+@Record
+struct PocketDatalinkFrameBatchEvent {
+  var sessionId: String
+  var bytes: Data
+  var lengths: [Int]
+}
+
 @Record
 struct PocketDatalinkStateEvent {
   var sessionId: String
@@ -51,8 +59,8 @@ final class PocketDatalinkOpenException: Exception, @unchecked Sendable {
 }
 
 /// JS module `PocketDatalink` (see `src/types.ts` `PocketDatalinkNativeModule`). Owns the per-session
-/// `PocketDatalinkSession`s; every hot-path byte stays native. JS only receives DUML frames, state
-/// and 1 Hz stats.
+/// `PocketDatalinkSession`s; every hot-path byte stays native. JS only receives DUML frames (in
+/// batches, at most one per display frame: `PocketDumlBatcher`), state and 1 Hz stats.
 @ExpoModule("PocketDatalink")
 public final class PocketDatalinkModule: Module, PocketDatalinkSessionDelegate {
   private let lock = NSLock()
@@ -60,8 +68,12 @@ public final class PocketDatalinkModule: Module, PocketDatalinkSessionDelegate {
   /// attachVideo before open: applied when the session opens.
   private var pendingVideo: [String: PocketVideoCodec] = [:]
 
+  /// One frame per event: what older builds emitted. Kept in the contract; this build emits batches.
   @Event("onDuml")
   var onDuml: (PocketDatalinkFrameEvent) -> Void
+
+  @Event("onDumlBatch")
+  var onDumlBatch: (PocketDatalinkFrameBatchEvent) -> Void
 
   @Event("onState")
   var onState: (PocketDatalinkStateEvent) -> Void
@@ -174,8 +186,8 @@ public final class PocketDatalinkModule: Module, PocketDatalinkSessionDelegate {
 
   // MARK: - PocketDatalinkSessionDelegate (datalink queue)
 
-  func datalinkSession(_ session: PocketDatalinkSession, didReceiveDuml frame: Data) {
-    onDuml(PocketDatalinkFrameEvent(sessionId: session.id, bytes: frame))
+  func datalinkSession(_ session: PocketDatalinkSession, didReceiveDumlBatch bytes: Data, lengths: [Int]) {
+    onDumlBatch(PocketDatalinkFrameBatchEvent(sessionId: session.id, bytes: bytes, lengths: lengths))
   }
 
   func datalinkSession(_ session: PocketDatalinkSession, didChangeState state: String, error: String?) {

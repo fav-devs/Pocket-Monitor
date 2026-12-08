@@ -12,6 +12,7 @@ import type {
   PocketVideoNativeModule,
   PocketWifiNativeModule,
 } from './types';
+import { withDumlBatches } from './dumlBatch';
 
 /**
  * Byte payloads arrive as `Uint8Array` from Swift (`Data`) but as a bare `ArrayBuffer` from
@@ -61,9 +62,13 @@ export const PocketBluetooth = withByteEvents(bluetooth as unknown as Emitter | 
   onNotify: ['bytes'],
 }) as unknown as PocketBluetoothNativeModule | null;
 
-export const PocketDatalink = withByteEvents(datalink as unknown as Emitter | null, {
-  onDuml: ['bytes'],
-}) as unknown as PocketDatalinkNativeModule | null;
+/** `onDuml` listeners also get the frames of native `onDumlBatch` events, one by one, in order. */
+export const PocketDatalink = withDumlBatches(
+  withByteEvents(datalink as unknown as Emitter | null, {
+    onDuml: ['bytes'],
+    onDumlBatch: ['bytes'],
+  }),
+) as unknown as PocketDatalinkNativeModule | null;
 
 export const PocketVideo: PocketVideoNativeModule | null = video
   ? Object.assign(Object.create(video) as PocketVideoNativeModule, {

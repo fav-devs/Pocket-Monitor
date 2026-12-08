@@ -86,12 +86,12 @@ Starting point per target:
 | Exposure and white balance presets card | OpenCine `473c5c89`, OpenPocketCine `b804bcb` | New card, storage and recall | M |
 | Zoom panel: ruler, presets, timed ramp and smooth zoom | OpenCine `f944748e` and the monitor-ui zoom ruler commits | New control surface | M |
 | Looping motion programs with linear zoom | OpenPocketCine #387 `5b7834c` | Extends the motion editor | M |
-| Level gauges and double-tap world leveling | OpenPocketCine #419 `07384f8` | New overlay and gimbal action | M |
-| Camera-native vertical EV meter | OpenPocketCine #411 `000b31c` | New overlay | S |
-| Long-press focus lock | OpenPocketCine `efc1270` | New gesture | S |
-| Safe-area guides | OpenCine `4fba5405` | New overlay | S |
-| Zebra threshold above the ceiling (headroom) | OpenCine `aecb190c` | Extends the zebra control's range and UI | S |
-| Monitor lock also holds rotation | OpenPocketCine `0426a74` | Behaviour of an existing lock, but new UI state | S |
+| Level gauges and double-tap world leveling | OpenPocketCine #419 `07384f8` | **Built** (`e42b5c4`). Phones and web demo: LEVEL reads the `0x04/0x05` world attitude (`src/core/gimbal/worldLevel.ts`), with the plumb bubble and "No level data" when stale. Double-tap level (Settings, default Recenter as upstream) makes one timed move to the nearest world target. Desktop: the status ABI carries no attitude, so LEVEL shows "No level data". `N` toggles LEVEL. | M |
+| Camera-native vertical EV meter | OpenPocketCine #411 `000b31c` | **Present** before this wave: `meteredEv` decode, the EV assist toggle and the movable `evMeter` item. `U` toggles it (`fdc8c0c`). Desktop: the Swift core does not expose `meteredEv` yet, so it falls back to picture stops. | S |
+| Long-press focus lock | OpenPocketCine `efc1270` | **Built** (`fdc8c0c`). A long-press on the focus box locks it, and a lock badge appears. To unlock: tap the badge, long-press again or press `B`. Taps elsewhere on the picture no longer move focus. App-side only, with no camera command (upstream works the same way). | S |
+| Safe-area guides | OpenCine `4fba5405` | **Present** before this wave: the GUIDES "Safe areas" tab (action/title 90/80 %, custom 50 to 99 %). `O` toggles GUIDES (`fdc8c0c`). | S |
+| Zebra threshold above the ceiling (headroom) | OpenCine `aecb190c` | **Built** (`b681588`). Above 100 % the highlight threshold runs up to about 105.6 % (code 255). This is in the TS scope math and menu, the web renderer, the iOS and Android shaders, and desktop `effects.rs`. | S |
+| Monitor lock also holds rotation | OpenPocketCine `0426a74` | **Built** (`fdc8c0c`). On phones, the monitor lock holds the current screen orientation through expo-screen-orientation and restores it on unlock. Web and desktop: does not apply. | S |
 | Bluetooth remote shutter and volume-key record | OpenPocketCine `38ae03a`, `d84b86b` | New input routes and settings | M |
 | Apple Watch fixes | OpenPocketCine `a3c1b1e` | Pocket Monitor has no Watch app | n/a unless a Watch app is planned |
 | VoiceOver and accessibility pass | OpenPocketCine / OpenCine accessibility commits | Cross-cutting UI work | M |
