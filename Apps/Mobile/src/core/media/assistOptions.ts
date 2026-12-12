@@ -170,7 +170,8 @@ export const scaleLevel = (ire: number) => CRUSH_LEVEL + (ire / 100) * (CLIP_LEV
 
 // ───────────────────────────── Desqueeze / mirror ─────────────────────────────
 
-export const DESQUEEZE_PRESETS = [1.1, 1.2, 1.33, 1.5, 1.6, 1.8, 2];
+/** 1.25x joins in OpenCine `d7117d65`. */
+export const DESQUEEZE_PRESETS = [1.1, 1.2, 1.25, 1.33, 1.5, 1.6, 1.8, 2];
 export const snapDesqueeze = (v: number) => {
   const f = Number.isFinite(v) ? v : 1.33;
   return Math.round(Math.min(2, Math.max(1, f)) * 100 + 1e-7) / 100;

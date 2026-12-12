@@ -67,9 +67,9 @@ export default function AssistOverlays({ pictureRect, context, obstacles, cleara
     <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} onLayout={onLayout}>
       {ready ? (
         <>
-          {on.GUIDES ? <GuidesOverlay feed={pictureRect} size={size} selected={guides.selected} mask={guides.mask} safe={guides.safe} /> : null}
-          {on.GRID ? <GridOverlay feed={pictureRect} size={size} thirds={grid.thirds} phi={grid.phi} diagonal={grid.diagonal} /> : null}
-          {on.CROSS ? <CrosshairOverlay feed={pictureRect} /> : null}
+          {on.GUIDES ? <GuidesOverlay feed={pictureRect} size={size} selected={guides.selected} mask={guides.mask} safe={guides.safe} style={guides.style} last={guides.last} /> : null}
+          {on.GRID ? <GridOverlay feed={pictureRect} size={size} thirds={grid.thirds} phi={grid.phi} diagonal={grid.diagonal} fourByFour={grid.fourByFour} style={guides.style} /> : null}
+          {on.CROSS ? <CrosshairOverlay feed={pictureRect} style={guides.style} /> : null}
           {on.LEVEL && context === 'live' ? <LiveLevel feed={feed} portrait={canvas.height > canvas.width} /> : null}
           {on.EV ? <EVOverlay feed={feed} context={context} colorMode={colorMode} canvas={canvas} clearance={clearance} obstacles={obstacles} enabled={!locked} /> : null}
           <FloatingPanels

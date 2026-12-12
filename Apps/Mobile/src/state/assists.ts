@@ -24,6 +24,7 @@ import {
   type GuideAspect,
   type GuideFamily,
   type GuideSafeAreas,
+  type GuideStyle,
   type MonitorTransfer,
   type NDNotation,
   type ParadeMode,
@@ -36,6 +37,9 @@ import {
   type ZebraPaint,
   type ZebraUnit,
   STANDARD_SAFE_AREAS,
+  STANDARD_GUIDE_STYLE,
+  migrateSafeAreas,
+  normalizeGuideStyle,
 } from '@/core/media';
 import type { PictureEffects } from '@modules/pocket-native/src/types';
 import { persistStorage } from './storage';
@@ -162,8 +166,12 @@ export interface AssistOptions {
   crushClip: CrushClipCompensation;
   nd: { notation: NDNotation };
   audio: { orientation: AudioOrientation; showDB: boolean };
-  guides: { family: GuideFamily; selected: GuideAspect[]; mask: boolean; safe: GuideSafeAreas };
-  grid: { thirds: boolean; phi: boolean; diagonal: boolean };
+  /**
+   * `style` (guide and matte opacity, frame scale, custom ratio) and `last` (the taking frame,
+   * drawn solid) are the frame guide pack's (OpenCine `d7117d65`); optional for older saves.
+   */
+  guides: { family: GuideFamily; selected: GuideAspect[]; mask: boolean; safe: GuideSafeAreas; style?: GuideStyle; last?: GuideAspect };
+  grid: { thirds: boolean; phi: boolean; diagonal: boolean; fourByFour?: boolean };
   desqueeze: { factor: number; direction: DesqueezeDirection };
   mirror: { horizontal: boolean; vertical: boolean };
 }
@@ -191,8 +199,8 @@ export const defaultAssistOptions: AssistOptions = {
   crushClip: 0,
   nd: { notation: 'factor' },
   audio: { orientation: 'Vertical', showDB: false },
-  guides: { family: 'Film', selected: ['2.39:1'], mask: false, safe: STANDARD_SAFE_AREAS },
-  grid: { thirds: true, phi: false, diagonal: false },
+  guides: { family: 'Film', selected: ['2.39:1'], mask: false, safe: STANDARD_SAFE_AREAS, style: STANDARD_GUIDE_STYLE, last: '2.39:1' },
+  grid: { thirds: true, phi: false, diagonal: false, fourByFour: false },
   desqueeze: { factor: 1.33, direction: 'horizontal' },
   mirror: { horizontal: true, vertical: false },
 };
@@ -328,6 +336,9 @@ export const useAssists = create<AssistStore>()(
             (options as unknown as Record<string, unknown>)[k] =
               saved && typeof saved === 'object' && !Array.isArray(saved) && typeof base === 'object' ? { ...base, ...saved } : (saved ?? base);
           }
+          // The frame guide pack: SD safe sizes move once to the HD defaults; the style snaps.
+          const g = options.guides;
+          options.guides = { ...g, safe: migrateSafeAreas(g.safe), style: normalizeGuideStyle(g.style) };
         }
         const order = (p.chipOrder ?? []).filter((t) => ASSIST_TOOLS.includes(t));
         for (const t of ASSIST_TOOLS) if (!order.includes(t)) order.push(t);

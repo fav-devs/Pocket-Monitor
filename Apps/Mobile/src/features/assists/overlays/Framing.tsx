@@ -4,7 +4,9 @@ import {
   CROSSHAIR,
   GRID_STROKE_OPACITY,
   LEVEL_GAUGE,
+  STANDARD_GUIDE_STYLE,
   gridSegments,
+  guideAlpha,
   guideFrames,
   levelFrames,
   levelGaugeFraction,
@@ -12,28 +14,73 @@ import {
   safeRect,
   type GuideAspect,
   type GuideSafeAreas,
+  type GuideStyle,
   type Rect as R,
 } from '@/core/media';
 import { fonts } from '@/constants/theme';
 import { LevelBubble } from './Meters';
 
 /** Composition grid (`MonitorFeedGrid`). Coordinates are the overlay's own. */
-export function GridOverlay({ feed, size, thirds, phi, diagonal }: { feed: R; size: { width: number; height: number }; thirds: boolean; phi: boolean; diagonal: boolean }) {
+export function GridOverlay({
+  feed,
+  size,
+  thirds,
+  phi,
+  diagonal,
+  fourByFour = false,
+  style = STANDARD_GUIDE_STYLE,
+}: {
+  feed: R;
+  size: { width: number; height: number };
+  thirds: boolean;
+  phi: boolean;
+  diagonal: boolean;
+  fourByFour?: boolean;
+  style?: GuideStyle;
+}) {
   return (
     <Svg width={size.width} height={size.height} style={{ position: 'absolute', left: 0, top: 0 }} pointerEvents="none">
-      {gridSegments(feed, { thirds, phi, diagonal }).map((s, i) => (
-        <Line key={i} x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2} stroke={`rgba(255,255,255,${GRID_STROKE_OPACITY})`} strokeWidth={1} />
+      {gridSegments(feed, { thirds, phi, diagonal, fourByFour }).map((s, i) => (
+        <Line key={i} x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2} stroke={`rgba(255,255,255,${guideAlpha(style, GRID_STROKE_OPACITY)})`} strokeWidth={1} />
       ))}
     </Svg>
   );
 }
 
 /** Frame lines: white, stronger than the 35% grid so the frame reads first. */
-const GUIDE_LINE = 'rgba(255,255,255,0.7)';
+const GUIDE_LINE_OPACITY = 0.7;
+const NO_SAFE: GuideSafeAreas = { actionSafe: false, actionPercent: 93, titleSafe: false, titlePercent: 90 };
 
-/** Aspect frame lines, optional mask outside them, action / title safe (`MonitorAspectGuideFrames`). */
-export function GuidesOverlay({ feed, size, selected, mask, safe }: { feed: R; size: { width: number; height: number }; selected: GuideAspect[]; mask: boolean; safe: GuideSafeAreas }) {
-  const frames = guideFrames(feed, selected.length ? selected : ['2.39:1']);
+/**
+ * Aspect frame lines, optional mask outside them, action / title safe (`MonitorAspectGuideFrames`).
+ * The frame guide pack (`d7117d65`): the taking frame (`last`) solid and the others dashed, one
+ * opacity for lines and safe areas, the matte's own opacity, and every frame scaled together.
+ * `compact` (Multiview tiles): lines only, no tags (the tile's pills sit there); the ratio is on the
+ * layout sheet's Frame lines row.
+ */
+export function GuidesOverlay({
+  feed,
+  size,
+  selected,
+  mask,
+  safe = NO_SAFE,
+  style = STANDARD_GUIDE_STYLE,
+  last,
+  compact = false,
+}: {
+  feed: R;
+  size: { width: number; height: number };
+  selected: GuideAspect[];
+  mask: boolean;
+  safe?: GuideSafeAreas;
+  style?: GuideStyle;
+  last?: GuideAspect;
+  compact?: boolean;
+}) {
+  const frames = guideFrames(feed, selected.length ? selected : ['2.39:1'], style, last);
+  const line = `rgba(255,255,255,${guideAlpha(style, GUIDE_LINE_OPACITY)})`;
+  // A tile (compact) draws no tags: its name and status pills sit where a tag would.
+  const tags = compact ? [] : frames;
   const areas = [
     ...(safe.actionSafe ? [{ percent: safe.actionPercent, dash: '6 4', opacity: 0.7 }] : []),
     ...(safe.titleSafe ? [{ percent: safe.titlePercent, dash: '2 3', opacity: 0.55 }] : []),
@@ -51,27 +98,45 @@ export function GuidesOverlay({ feed, size, selected, mask, safe }: { feed: R; s
                 ))}
               </Mask>
             </Defs>
-            <Rect x={feed.x} y={feed.y} width={feed.width} height={feed.height} fill="rgba(0,0,0,0.6)" mask="url(#guideMask)" />
+            <Rect x={feed.x} y={feed.y} width={feed.width} height={feed.height} fill={`rgba(0,0,0,${style.maskOpacity / 100})`} mask="url(#guideMask)" />
           </>
         ) : null}
         {areas.map((a) =>
           frames.map((f) => {
             const r = safeRect(f.rect, a.percent);
             return (
-              <Rect key={`${a.percent}${f.aspect}`} x={r.x} y={r.y} width={r.width} height={r.height} fill="none" stroke={`rgba(255,255,255,${a.opacity * 0.75})`} strokeWidth={1} strokeDasharray={a.dash} />
+              <Rect key={`${a.percent}${f.aspect}`} x={r.x} y={r.y} width={r.width} height={r.height} fill="none" stroke={`rgba(255,255,255,${guideAlpha(style, a.opacity * 0.75)})`} strokeWidth={1} strokeDasharray={a.dash} />
             );
           }),
         )}
         {frames.map((f) => (
-          <Rect key={f.aspect} x={f.rect.x + 0.5} y={f.rect.y + 0.5} width={f.rect.width - 1} height={f.rect.height - 1} fill="none" stroke={GUIDE_LINE} strokeWidth={1} />
+          <Rect
+            key={f.aspect}
+            x={f.rect.x + 0.5}
+            y={f.rect.y + 0.5}
+            width={f.rect.width - 1}
+            height={f.rect.height - 1}
+            fill="none"
+            stroke={line}
+            strokeWidth={1}
+            strokeDasharray={f.primary ? undefined : '6 4'}
+          />
         ))}
       </Svg>
-      {frames.map((f) => (
+      {tags.map((f) => (
         <View
           key={f.aspect}
-          style={{ position: 'absolute', left: f.rect.x + 8, top: f.rect.y + 6, backgroundColor: 'rgba(0,0,0,0.45)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}
+          style={{
+            position: 'absolute',
+            left: f.rect.x + 8,
+            top: f.rect.y + 6,
+            backgroundColor: 'rgba(0,0,0,0.45)',
+            borderRadius: 999,
+            paddingHorizontal: 8,
+            paddingVertical: 3,
+          }}
         >
-          <Text style={{ fontFamily: fonts.semibold, fontSize: 11, color: '#ffffff' }}>{f.aspect}</Text>
+          <Text style={{ fontFamily: fonts.semibold, fontSize: 11, color: '#ffffff' }}>{f.label}</Text>
         </View>
       ))}
     </View>
@@ -79,10 +144,10 @@ export function GuidesOverlay({ feed, size, selected, mask, safe }: { feed: R; s
 }
 
 /** 40pt centre cross, 1.4pt, white 65% (`MonitorFeedCrosshair`). */
-export function CrosshairOverlay({ feed }: { feed: R }) {
+export function CrosshairOverlay({ feed, style = STANDARD_GUIDE_STYLE }: { feed: R; style?: GuideStyle }) {
   const cx = feed.x + feed.width / 2;
   const cy = feed.y + feed.height / 2;
-  const c = `rgba(255,255,255,${CROSSHAIR.opacity})`;
+  const c = `rgba(255,255,255,${guideAlpha(style, CROSSHAIR.opacity)})`;
   return (
     <View pointerEvents="none" style={{ position: 'absolute', left: cx - CROSSHAIR.arm / 2, top: cy - CROSSHAIR.arm / 2, width: CROSSHAIR.arm, height: CROSSHAIR.arm }}>
       <View style={{ position: 'absolute', left: (CROSSHAIR.arm - CROSSHAIR.stroke) / 2, top: 0, width: CROSSHAIR.stroke, height: CROSSHAIR.arm, backgroundColor: c }} />

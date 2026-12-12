@@ -8,8 +8,14 @@ import {
   CRUSH_CLIP_OPTIONS,
   DESQUEEZE_PRESETS,
   FALSE_COLOR_MODE_LABEL,
+  GUIDE_FRAME_SCALE_STEPS,
+  GUIDE_MASK_OPACITY_STEPS,
+  GUIDE_OPACITY_STEPS,
   GUIDE_RATIOS,
   ND_NOTATION_LABEL,
+  STANDARD_GUIDE_STYLE,
+  customRatioLabel,
+  parseCustomRatio,
   PEAKING_COLORS,
   PEAKING_RGB,
   PEAKING_SENSES,
@@ -30,6 +36,7 @@ import {
   type GuideAspect,
 } from '@/core/media';
 import { defaultAssistOptions, useAssists, useSourceTransfer, type AssistTool } from '@/state/assists';
+import { TextField } from '@/components/text-field';
 import { MenuScroll, MenuTabs, Note, Swatches, SwitchRow, TextAction } from './menuKit';
 import { FalseColorLegend } from './overlays/Meters';
 import { LutPicker } from './LutPicker';
@@ -328,17 +335,54 @@ function AudioMenu() {
   );
 }
 
-type GuidesTab = 'frames' | 'safe';
+type GuidesTab = 'frames' | 'style' | 'safe';
+
+/** One of a few percentage steps as chips (guide opacity, matte, frame scale). */
+function StepChips({ steps, value, onChange }: { steps: number[]; value: number; onChange: (v: number) => void }) {
+  return (
+    <ChipRow>
+      {steps.map((v) => (
+        <Chip key={v} label={pct(v)} selected={value === v} onPress={() => onChange(v)} style={{ minWidth: 60, minHeight: 40 }} />
+      ))}
+    </ChipRow>
+  );
+}
+
+/** The custom frame ratio, typed as w:h or a decimal; applied when it parses. */
+function CustomRatioField({ value, onChange }: { value: number; onChange: (ratio: number) => void }) {
+  const [text, setText] = useState(customRatioLabel(value));
+  const parsed = parseCustomRatio(text);
+  return (
+    <>
+      <TextField
+        value={text}
+        onChangeText={(t) => {
+          setText(t);
+          const r = parseCustomRatio(t);
+          if (r != null) onChange(r);
+        }}
+        placeholder="1.90:1"
+        autoCapitalize="none"
+        autoCorrect={false}
+        accessibilityLabel="Custom ratio"
+      />
+      {parsed == null ? <Note>Type w:h or a decimal, from 0.25 to 4.0.</Note> : null}
+    </>
+  );
+}
 
 function GuidesMenu() {
   const o = useAssists((s) => s.options.guides);
   const set = useAssists((s) => s.setOption);
   const [tab, setTab] = useState<GuidesTab>('frames');
+  const style = o.style ?? STANDARD_GUIDE_STYLE;
   const toggle = (a: GuideAspect) => {
     const has = o.selected.includes(a);
     const next = has ? o.selected.filter((x) => x !== a) : [...o.selected, a];
-    set('guides', { selected: next.length ? next : [a] });
+    // The ratio just chosen is the taking frame (drawn solid).
+    set('guides', { selected: next.length ? next : [a], ...(has ? {} : { last: a }) });
   };
+  const setStyle = (patch: Partial<typeof style>) => set('guides', { style: { ...style, ...patch } });
   const safe = o.safe;
   const action = (v: number) => set('guides', { safe: { ...safe, actionPercent: clampSafePercent(v) } });
   const title = (v: number) => set('guides', { safe: { ...safe, titlePercent: clampSafePercent(v) } });
@@ -347,6 +391,7 @@ function GuidesMenu() {
       <MenuTabs
         tabs={[
           { id: 'frames', label: 'Frame lines' },
+          { id: 'style', label: 'Style' },
           { id: 'safe', label: 'Safe areas' },
         ]}
         selected={tab}
@@ -360,13 +405,25 @@ function GuidesMenu() {
             </FieldSection>
             <FieldSection title="Ratios">
               <ChipRow>
-                {GUIDE_RATIOS[o.family].map((a) => (
-                  <Chip key={a} label={a} selected={o.selected.includes(a)} onPress={() => toggle(a)} style={{ minWidth: 64, minHeight: 40 }} />
+                {[...GUIDE_RATIOS[o.family], 'Custom' as const].map((a) => (
+                  <Chip key={a} label={a === 'Custom' ? customRatioLabel(style.customRatio) : a} selected={o.selected.includes(a)} onPress={() => toggle(a)} style={{ minWidth: 64, minHeight: 40 }} />
                 ))}
               </ChipRow>
+              {o.selected.includes('Custom') ? <CustomRatioField value={style.customRatio} onChange={(customRatio) => setStyle({ customRatio })} /> : null}
             </FieldSection>
             <FieldSection title="Outside the frame">
               <SwitchRow title="Mask" value={o.mask} onChange={(mask) => set('guides', { mask })} />
+              {o.mask ? <StepChips steps={GUIDE_MASK_OPACITY_STEPS} value={style.maskOpacity} onChange={(maskOpacity) => setStyle({ maskOpacity })} /> : null}
+            </FieldSection>
+          </>
+        ) : tab === 'style' ? (
+          <>
+            <FieldSection title="Opacity">
+              <StepChips steps={GUIDE_OPACITY_STEPS} value={style.opacity} onChange={(opacity) => setStyle({ opacity })} />
+              <Note>Grid, crosshair, frame lines and safe areas.</Note>
+            </FieldSection>
+            <FieldSection title="Frame scale">
+              <StepChips steps={GUIDE_FRAME_SCALE_STEPS} value={style.frameScale} onChange={(frameScale) => setStyle({ frameScale })} />
             </FieldSection>
           </>
         ) : (
@@ -400,6 +457,7 @@ function GridMenu() {
           <SwitchRow title="Thirds" value={o.thirds} onChange={(thirds) => set('grid', { thirds })} />
           <SwitchRow title="Phi grid" value={o.phi} onChange={(phi) => set('grid', { phi })} />
           <SwitchRow title="Diagonal" value={o.diagonal} onChange={(diagonal) => set('grid', { diagonal })} />
+          <SwitchRow title="4x4" value={!!o.fourByFour} onChange={(fourByFour) => set('grid', { fourByFour })} />
         </View>
       </FieldSection>
     </MenuScroll>
