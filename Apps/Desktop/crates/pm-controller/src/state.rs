@@ -98,6 +98,11 @@ pub struct ConnectionState {
     pub stream_height: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stream_codec: Option<&'static str>,
+    /// The camera was recording when the link dropped: the recovery card says the take is
+    /// still rolling and never advises restarting the camera (OpenCine `385565c0`). Cleared
+    /// once live again.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub camera_recording: bool,
 }
 
 impl Default for ConnectionState {
@@ -115,6 +120,7 @@ impl Default for ConnectionState {
             stream_width: None,
             stream_height: None,
             stream_codec: None,
+            camera_recording: false,
         }
     }
 }
@@ -702,6 +708,29 @@ mod tests {
             transport: "softap",
             ..ConnectionState::default()
         }
+    }
+
+    #[test]
+    fn a_drop_while_recording_reaches_the_web_card_and_live_has_no_level_yet() {
+        let quiet = serde_json::to_value(live()).expect("serialises");
+        assert!(quiet.get("cameraRecording").is_none());
+        let dropped = ConnectionState {
+            phase: "recovering",
+            camera_recording: true,
+            ..ConnectionState::default()
+        };
+        let json = serde_json::to_value(dropped).expect("serialises");
+        assert_eq!(json["cameraRecording"], true);
+        let state = camera_state(
+            &Status::default(),
+            Some(0x20),
+            live(),
+            Commanded::default(),
+            &Assumed,
+        );
+        let level = serde_json::to_value(state.level).expect("serialises");
+        assert_eq!(level["available"], false);
+        assert!(level["bubble"].is_null());
     }
 
     #[test]

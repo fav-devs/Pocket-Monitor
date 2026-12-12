@@ -430,6 +430,7 @@ fn run(
                 }
                 FromCamera::Lost(reason) => {
                     crate::sharing::tap_lost(app);
+                    note_drop(snapshot);
                     // The link thread keeps reopening by itself; "… — reconnecting" is
                     // recovery, anything else a failure.
                     if reason.ends_with("reconnecting") {
@@ -537,6 +538,19 @@ fn set_phase(snapshot: &Mutex<Snapshot>, phase: &'static str, detail: Option<Str
         s.connection.detail = detail;
         if phase != "failed" {
             s.connection.error = None;
+        }
+        if phase == "live" {
+            s.connection.camera_recording = false;
+        }
+    }
+}
+
+/// A drop while the camera reported recording: the take is still rolling, and the recovery
+/// card says so until the picture is back (OpenCine `385565c0`).
+fn note_drop(snapshot: &Mutex<Snapshot>) {
+    if let Ok(mut s) = snapshot.lock() {
+        if s.status.is_recording {
+            s.connection.camera_recording = true;
         }
     }
 }

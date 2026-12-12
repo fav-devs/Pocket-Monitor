@@ -115,6 +115,17 @@ export interface ConnectionState {
   streamWidth?: number;
   streamHeight?: number;
   streamCodec?: 'hevc' | 'avc';
+  /**
+   * Optional (additive). The camera was recording when the link dropped, or refused the reconnect
+   * because it records (OpenCine `385565c0`): the recovery card says the take is still rolling and
+   * no failure line advises restarting the camera. Cleared once live again.
+   */
+  cameraRecording?: boolean;
+  /**
+   * Optional (additive). The camera answered and refused a session because it is recording: the
+   * session asks again every 5 s without spending its attempts (`src/core/connection/sessionRecovery.ts`).
+   */
+  recordingHold?: boolean;
 }
 
 export type ShootingMode =

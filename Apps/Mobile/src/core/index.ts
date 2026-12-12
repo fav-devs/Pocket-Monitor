@@ -36,6 +36,7 @@ export * from './connection/phase';
 export * from './connection/feedWatchdog';
 export * from './connection/cameraSoftAP';
 export * from './connection/pathRecovery';
+export * from './connection/sessionRecovery';
 export * from './connection/linkDiagnosis';
 export * from './connection/linkHealth';
 

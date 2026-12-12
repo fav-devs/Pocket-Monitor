@@ -42,6 +42,7 @@ import {
 import { CameraSoftAP, CameraSoftAPSwitch } from '@/core/connection/cameraSoftAP';
 import { FeedWatchdog, type WatchdogAction } from '@/core/connection/feedWatchdog';
 import { CameraPathRecovery } from '@/core/connection/pathRecovery';
+import { RecoveryAttempts } from '@/core/connection/sessionRecovery';
 import { type CameraConnectionPhase, ConnectTimeline, toUIConnectionPhase } from '@/core/connection/phase';
 import { DumlNotificationAssembler } from '@/core/duml/assembler';
 import { decodeFrame, type DumlFrame, encodeFrame, isLiveCameraControl, isLiveCameraRead } from '@/core/duml/frame';
@@ -106,10 +107,10 @@ import {
   ConnectCancelled,
   ConnectError,
   type ConnectStage,
-  connectFailureCopy,
   datalinkFailure,
   failureOf,
   joinRejectsCredentials,
+  recoveryFailureCopy,
   stageDetail,
   stagePhase,
   wifiJoinFailure,
@@ -230,7 +231,10 @@ export class NativeCameraSession implements CameraSession {
   private readonly watchdog = new FeedWatchdog();
   private readonly pathRecovery = new CameraPathRecovery();
   private repairing = false;
-  private sessionRecoveries = 0;
+  /** Two session recoveries per drop; the camera's record state picks their copy (OpenCine 385565c0). */
+  private readonly recoveryAttempts = new RecoveryAttempts(2);
+  /** The next `connect` is a recovery (or the overlay's Retry), so the episode's budget and copy carry on. */
+  private connectFromRecovery = false;
   /** The app is in the background: recovery waits (`holdRecovery`). */
   private recoveryHeld = false;
   /** Why a recovery came due while held; it runs on return. */
@@ -520,6 +524,9 @@ export class NativeCameraSession implements CameraSession {
   async connect(target: DiscoveredCamera | SavedCamera, options?: ConnectOptions): Promise<void> {
     this.attempt += 1;
     const token = this.attempt;
+    // The operator's own connect starts a fresh budget; a recovery or Retry carries the episode on.
+    if (!this.connectFromRecovery) this.recoveryAttempts.reset();
+    this.connectFromRecovery = false;
     await this.teardown({ leaveWifi: false });
     this.check(token);
     this.lastTarget = target;
@@ -530,7 +537,13 @@ export class NativeCameraSession implements CameraSession {
     this.set(() => ({
       ...fresh,
       identity: { id: target.id, name: target.name, model: target.model, ssid: saved?.path.ssid || undefined },
-      connection: { ...fresh.connection, phase: 'scanning', detail: stageDetail('scanning'), transport },
+      connection: {
+        ...fresh.connection,
+        phase: 'scanning',
+        detail: stageDetail('scanning'),
+        transport,
+        ...(this.recoveryAttempts.cameraRecording ? { cameraRecording: true } : {}),
+      },
     }));
     const timeline = new ConnectTimeline(this.now() / 1000);
     try {
@@ -543,12 +556,20 @@ export class NativeCameraSession implements CameraSession {
       await this.teardown({ leaveWifi: false });
       if (token !== this.attempt) return;
       this.corePhase = { kind: 'failed', reason: failure.kind };
-      this.setConnection({ phase: 'failed', detail: undefined, error: connectFailureCopy(failure), signalBars: 0, videoFps: 0, videoKbps: 0 });
+      this.setConnection({ phase: 'failed', detail: undefined, error: this.failureCopy(failure), signalBars: 0, videoFps: 0, videoKbps: 0 });
     }
   }
 
+  /** The failure line; while a take may still run, it never advises restarting the camera. */
+  private failureCopy(failure: ConnectFailure): string {
+    const a = this.recoveryAttempts;
+    return recoveryFailureCopy(failure, { cameraRecording: a.cameraRecording, deviceName: this.state.identity?.name, attemptsMade: a.used });
+  }
+
   async retry(): Promise<void> {
-    if (this.lastTarget) await this.connect(this.lastTarget, this.lastOptions);
+    if (!this.lastTarget) return;
+    this.connectFromRecovery = true;
+    await this.connect(this.lastTarget, this.lastOptions);
   }
 
   async disconnect(): Promise<void> {
@@ -556,6 +577,7 @@ export class NativeCameraSession implements CameraSession {
     if (this.cameraLivestreamOn) await this.stopCameraLivestream();
     this.attempt += 1;
     this.heldRecovery = null;
+    this.recoveryAttempts.reset();
     await this.teardown({ leaveWifi: true });
     this.corePhase = { kind: 'idle' };
     this.set((s) => ({
@@ -1459,7 +1481,8 @@ export class NativeCameraSession implements CameraSession {
     this.corePhase = { kind: 'live' };
     this.liveStartedAt = this.now();
     this.video = { kind: 'native', sessionId: sid };
-    this.sessionRecoveries = 0;
+    this.recoveryAttempts.reset();
+    if (this.state.connection.cameraRecording) this.setConnection({ cameraRecording: undefined });
     this.watchdog.stage = 'idle';
     this.startLiveTimers(token);
     this.refreshLivePhase();
@@ -1582,41 +1605,44 @@ export class NativeCameraSession implements CameraSession {
     if (why && this.corePhase.kind !== 'live') void this.recoverSession(why);
   }
 
-  /** Bounded SessionRecovery: re-run the whole spine (BLE → Wi-Fi → datalink), up to twice. */
+  /**
+   * Bounded SessionRecovery: re-run the whole spine (BLE → Wi-Fi → datalink), up to twice. A drop
+   * while the camera records keeps the take safe: the card says it still rolls and no failure line
+   * advises restarting the camera (OpenCine 385565c0).
+   */
   private async recoverSession(why: string): Promise<void> {
     const target = this.lastTarget;
     if (!target) return;
+    const attempts = this.recoveryAttempts;
+    attempts.noteDrop(this.wasRecording || this.state.recording.recording);
     if (this.recoveryHeld) {
       if (!this.heldRecovery) this.log(`session: recovery held until the app returns (${why})`);
       this.heldRecovery = why;
       return;
     }
-    if (this.sessionRecoveries >= 2) {
+    if (!attempts.begin()) {
       await this.failLive({ kind: 'datalink-handshake' });
       return;
     }
-    this.sessionRecoveries += 1;
-    const recoveries = this.sessionRecoveries;
-    this.log(`session: recovery ${recoveries} (${why})`);
-    this.notice('Reconnecting to the camera', 'warning');
+    const recoveries = attempts.used;
+    this.log(`session: recovery ${recoveries} (${why})${attempts.cameraRecording ? ' while the camera records' : ''}`);
+    this.notice(attempts.cameraRecording ? 'Connection lost while recording. Camera still rolling.' : 'Reconnecting to the camera', 'warning');
+    this.connectFromRecovery = true;
     await this.connect(target, this.lastOptions);
     if (this.corePhase.kind === 'live') return;
-    // `connect` resets the counter on success; keep the budget across failed attempts. An attempt
-    // that failed after the app left is retired without counting and runs again on return.
+    // An attempt that failed after the app left is retired without counting and runs again on return.
     if (this.recoveryHeld) {
-      this.sessionRecoveries = recoveries - 1;
+      attempts.refund();
       this.heldRecovery = why;
       this.log(`session: recovery ${recoveries} failed in the background; retried on return`);
-      return;
     }
-    this.sessionRecoveries = recoveries;
   }
 
   private async failLive(failure: ConnectFailure): Promise<void> {
     this.attempt += 1;
     await this.teardown({ leaveWifi: false });
     this.corePhase = { kind: 'failed', reason: failure.kind };
-    this.setConnection({ phase: 'failed', detail: undefined, error: connectFailureCopy(failure), signalBars: 0, videoFps: 0, videoKbps: 0 });
+    this.setConnection({ phase: 'failed', detail: undefined, error: this.failureCopy(failure), signalBars: 0, videoFps: 0, videoKbps: 0 });
   }
 
   /** Tear down every listener, timer and native session. Bumping `attempt` is the caller's job. */

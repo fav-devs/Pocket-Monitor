@@ -3,6 +3,7 @@ import { ArrowLeft01Icon, Refresh01Icon, Unlink04Icon, Video01Icon } from '@huge
 import { useEffect, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useCamera } from '@/camera';
+import { SessionRecoveryCopy } from '@/core/connection/sessionRecovery';
 import { Icon } from '@/components/icon';
 import { Spinner } from '@/components/spinner';
 import { Squircle } from '@/components/squircle';
@@ -65,11 +66,13 @@ export function SessionRecoveryOverlay({
   const show = (recovering && graceElapsed) || conn.phase === 'failed' || conn.phase === 'disconnected' || idle || connecting;
   if (!show) return null;
 
+  // A take that was rolling when the link dropped is still rolling (OpenCine 385565c0).
+  const rolling = conn.cameraRecording === true;
   let title: string;
   let detail: string | undefined;
-  if (recovering) {
-    title = 'Reconnecting';
-    detail = conn.detail;
+  if (recovering || (connecting && rolling)) {
+    title = SessionRecoveryCopy.retryingTitle(rolling);
+    detail = rolling ? SessionRecoveryCopy.retryingRecordingDetail(conn.recordingHold === true) : conn.detail;
   } else if (connecting) {
     title = 'Connecting';
     detail = conn.detail;

@@ -544,6 +544,34 @@ describe('NativeCameraSession recovery while the app is away (upstream SessionRe
     expect(failLive).toHaveBeenCalledTimes(1);
   });
 
+  it('a drop while recording carries the take copy through the recovery (OpenCine 385565c0)', async () => {
+    const cam = fakeCamera();
+    const session = new NativeCameraSession(cam.deps);
+    const r = session as unknown as Recovering & { wasRecording: boolean };
+    r.lastTarget = TARGET;
+    r.wasRecording = true;
+    const phases: (boolean | undefined)[] = [];
+    const connect = vi.spyOn(session, 'connect').mockImplementation(async () => {
+      phases.push((session as unknown as { connectFromRecovery: boolean }).connectFromRecovery);
+    });
+    const failLive = vi.spyOn(session as unknown as { failLive(f: unknown): Promise<void> }, 'failLive');
+    await r.recoverSession('camera Wi-Fi lost');
+    await r.recoverSession('camera Wi-Fi lost');
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(phases).toEqual([true, true]);
+    connect.mockRestore();
+    r.wasRecording = false;
+    await r.recoverSession('camera Wi-Fi lost'); // two of two spent
+    expect(failLive).toHaveBeenCalledTimes(1);
+    const c = session.getState().connection;
+    expect(c.phase).toBe('failed');
+    expect(c.error).toMatch(/didn't come back after 2 tries and may still be recording/);
+    expect(c.error).not.toMatch(/restart|off and on/i);
+    // The operator's own connect starts over: no take copy for a new camera.
+    await session.disconnect();
+    expect((session as unknown as { recoveryAttempts: { cameraRecording: boolean } }).recoveryAttempts.cameraRecording).toBe(false);
+  });
+
   it('forgets a held recovery when the operator disconnects', async () => {
     const cam = fakeCamera();
     const session = new NativeCameraSession(cam.deps);

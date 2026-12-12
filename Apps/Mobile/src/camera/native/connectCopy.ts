@@ -7,6 +7,7 @@
  */
 import type { WifiJoinResult } from '@modules/pocket-native/src/types';
 import { CameraSoftAPSwitch } from '@/core/connection/cameraSoftAP';
+import { SessionRecoveryCopy } from '@/core/connection/sessionRecovery';
 import { STATION_JOIN_MESSAGES, type StationJoinFailure } from '@/core/ble/stationJoin';
 import type { ConnectionPhase } from '../types';
 
@@ -180,6 +181,27 @@ export function connectFailureCopy(f: ConnectFailure): string {
     case 'unknown':
       return f.message || 'Something went wrong while connecting. Retry.';
   }
+}
+
+/** Failures whose copy is about this phone (permissions, radios, saved setup): kept while a take may run. */
+const PHONE_SIDE: ReadonlySet<ConnectFailure['kind']> = new Set([
+  'no-native-io',
+  'bluetooth-power',
+  'bluetooth-permission',
+  'local-network-denied',
+  'saved-password-missing',
+  'ssid-conflict',
+  'wifi-join',
+]);
+
+/**
+ * A recovery's failure copy. While the camera may still be recording (it was when the link
+ * dropped), a camera-side failure never advises restarting the camera, which would end the take
+ * (OpenCine `385565c0`).
+ */
+export function recoveryFailureCopy(f: ConnectFailure, ctx: { cameraRecording: boolean; deviceName?: string; attemptsMade: number }): string {
+  if (!ctx.cameraRecording || PHONE_SIDE.has(f.kind)) return connectFailureCopy(f);
+  return SessionRecoveryCopy.spentWhileRecording(ctx.deviceName, Math.max(1, ctx.attemptsMade));
 }
 
 export function wifiJoinCopy(outcome: WifiJoinResult['outcome'], ssid: string): string {
