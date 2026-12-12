@@ -189,6 +189,59 @@ calibration. It arms on camera REC.
 None of this needs a camera other than the existing DJI session's REC state. It does need a phone
 on a rig to verify drift and the timing offsets.
 
+## Osmo Pocket 2 (protocol survey only, not built)
+
+Upstream OpenPocketCine added a Pocket 2 protocol reference to its handbook (`8258150` to
+`1cea56c`, tidied in `af4b4f4`, 2 to 10 December 2026; `handbook/src/content/docs/devices/pocket-2/`).
+It is a survey of one physical Pocket 2 with the Do-It-All Handle, from DJI Mimo SoftAP captures
+plus live tests from a contributor's unpublished desktop client. Firmware and Mimo versions were
+not recorded. Upstream ships no Pocket 2 code, and neither does Pocket Monitor. Nothing here
+has been tried on a Pocket 2.
+
+**What is the same as our DJI path:** DUML framing, BLE `FFF4`/`FFF5` with `00/2B` and `53/10`
+wake, `07/45` pairing and `07/07`/`07/0E` SoftAP credential reads on receiver `0x07`, the SoftAP
+at `192.168.2.1`, the UDP 9004 8-byte link header and 40-byte handshake, H.264 Annex-B in
+`Packet.VIDEO`, and the `04/05` attitude quaternion at bytes 24 to 39 (the world level can read
+it the same way; yaw readouts need the 180-degree offset).
+
+**What Pocket 2 support would take, in order:**
+
+1. **Identity.** The Do-It-All Handle advertises model id `0x0087` (`DJIPocket-XXXXXX`).
+   `src/core/ble/advert.ts` already maps product type 229 to `0x0087`, but
+   `src/core/status/cameraModel.ts` has no entry for it, so it shows as an unknown camera. Add a
+   `described('Osmo Pocket 2', { tcpPoke: false })` row and an additive `osmo-pocket-2` model id
+   (types, `capabilities.ts`, `defaults.ts`). Compatibility copy must say the Do-It-All Handle is
+   required: the body has no radio. Short settle delays after subscribe (about 0.3 s), before
+   pairing (0.25 s) and before credential reads (0.8 s).
+2. **Transport branch** (`src/core/transport/datalink.ts` and the native datalink): no TCP 7001
+   poke; `seq = 0` on handshake and ACK packets; repeat the handshake every 0.5 s; start live view
+   by piggybacking a 15-byte `02->01 00/00 [01 00]` frame (flags `0x00`) on the ACK every 0.5 s
+   (without it no video arrives; `09/A8` is not used); DATA `data_count` starts at 1. Presence
+   every few seconds: `00/2B [04 00]` to `0xF0`, `03/DA [05 FF FF FF FF]` to `0x03`, `02/54` clock
+   sync, `07/07` to `0x1B`.
+3. **Video depacketizer** (`src/core/video/depacketizer.ts` and the native readers): H.264 only,
+   1280x720 (960x720 in 4:3 photo). Skip packets whose picture header has byte 9 = `0x24`
+   (interleaved AAC); when byte 6 = `0xFF` the size is 24-bit (`b4 | b5<<8 | b7<<16`), seen on
+   keyframes above 64 KB.
+4. **Status without `00/99` topics.** Pocket 2 publishes no capability or exposure topics.
+   Battery comes from `05/06` (mV, mA, 0.1 C, percent at byte 25), not `0D/02`. Exposure,
+   D-Cinelike (`0x34`), zoom and mode settings come from `02/81` and classic GET commands. Modes
+   switch with `02/6A`/`02/6C` + `02/10` (not `02/E1`); 2.7K is resolution `0x1F`.
+5. **Controls.** Zoom is `02/34` (`08 00 00 <speed> <dir>` at about 20 Hz, `08 00 00 00 00` stops,
+   `09 00 00 00 00` reads); `02/B8` is accepted but does nothing. Gimbal modes `04/4C` use second
+   byte `0x00` and answer `0x06` when already in that base mode (still send `04/50`). `04/05` is
+   45 bytes with yaw offset 180 degrees. `04/01` tilt is inverted and pan never flips; Mimo uses an
+   8-byte `04/0C` velocity stick instead. ActiveTrack is `02/A6`/`02/A5` with `02/89` boxes.
+6. **Media.** No HTTP server on port 80. A TCP 6001 backend: enter media mode with `02/10 [07]`,
+   `07/45` auth to `0x1B`, 1 Hz keepalive, `00/26` requests on UDP and `00/27` manifests (67- or
+   63-byte records) and chunks on TCP, transfers sliced to 1 MB or less. Favourites are `02/BF`
+   byte 1; delete is `00/28` with `1 + 4N + 9` bytes, only inside media mode.
+7. **Not covered by the survey:** station mode (`07/48`/`07/47`), livestream provisioning,
+   charging state, manifests over 45 files, cold sleep and wake, and long thermal runs. USB-C
+   enumerates as mass storage only (no UVC), so the desktop USB path does not apply.
+
+Each step needs a Pocket 2 with the Do-It-All Handle on a phone to qualify, on iOS and Android.
+
 ## Verification and licences
 
 - **Tests:** `npx vitest run src/core/nikon src/core/insta360 src/core/gyro src/core/cameras

@@ -88,7 +88,7 @@ The owner asked for these three items to be built. Each row says what was there 
 | Exposure and white balance presets card | OpenCine `473c5c89`, OpenPocketCine `b804bcb` | **Built** (`9f87ca3`). Phones, web demo and desktop (shared web UI): a Presets row in the exposure panel. Save names the current mode, ISO, ISO limit, shutter, aperture, EV, white balance and tint; a tap recalls; a long-press offers Update and Delete. Up to 12 per camera model, persisted (`pm.cameraPresets.v1`). Recall writes only what differs, in upstream's order, and reports unchanged, skipped and refused values with upstream's copy (`src/core/presets/exposurePreset.ts`). | M |
 | Zoom panel: ruler, presets, timed ramp and smooth zoom | OpenCine `f944748e` and the monitor-ui zoom ruler commits | **Built** (`e247d7d`). The zoom dial (hold the zoom chip) already had the per-model ruler (Pocket 4 Pro to 18x), three presets and a preset ramp. Added: smooth hold-to-zoom (Slow, Normal, Fast) and a timed A/B ramp (0.5 to 60 s, A to B or B to A, progress and Stop). Preset taps and ramps use upstream's `NativeProgramZoom` and `MonitorZoomPresets` rules (`src/core/zoom/zoomRamp.ts`). Desktop: `+`, `-` and `0` still zoom in Rust and stop a ramp in flight. | M |
 | Looping motion programs with linear zoom | OpenPocketCine #387 `5b7834c` | **Built** (`e82c69e`). Motion Control: Loop Off, Ping-pong or Repeat for 2 to 10 passes or until Stop, and a Zoom track that follows each point's saved zoom linearly (50 ms, distinct lens samples; refused in D-Log2, past the format's longest stop or without a zoom readout). Phones (`NativeCameraSession`), the web demo, and the desktop natively (`pm-controller` `move_loop.rs`, `moves.rs` continued passes). Rules in `src/core/gimbal/loop.ts` and `zoomPath.ts`, see [programmed moves](programmed-moves.md#loops-and-the-zoom-track). | M |
-| Level gauges and double-tap world leveling | OpenPocketCine #419 `07384f8` | **Built** (`e42b5c4`). Phones and web demo: LEVEL reads the `0x04/0x05` world attitude (`src/core/gimbal/worldLevel.ts`), with the plumb bubble and "No level data" when stale. Double-tap level (Settings, default Recenter as upstream) makes one timed move to the nearest world target. Desktop: the status ABI carries no attitude, so LEVEL shows "No level data". `N` toggles LEVEL. | M |
+| Level gauges and double-tap world leveling | OpenPocketCine #419 `07384f8` | **Built** (`e42b5c4`). Phones and web demo: LEVEL reads the `0x04/0x05` world attitude (`src/core/gimbal/worldLevel.ts`), with the plumb bubble and "No level data" when stale. Double-tap level (Settings, default Recenter as upstream) makes one timed move to the nearest world target. Desktop: the status ABI now carries the attitude as roll and tilt (`level_roll_hundredth`, `level_tilt_hundredth`, `level_seq`; wave 2, `0aa0a83`), so LEVEL and the bubble work there too. `N` toggles LEVEL. | M |
 | Camera-native vertical EV meter | OpenPocketCine #411 `000b31c` | **Present** before this wave: `meteredEv` decode, the EV assist toggle and the movable `evMeter` item. `U` toggles it (`fdc8c0c`). Desktop: the Swift core does not expose `meteredEv` yet, so it falls back to picture stops. | S |
 | Long-press focus lock | OpenPocketCine `efc1270` | **Built** (`fdc8c0c`). A long-press on the focus box locks it, and a lock badge appears. To unlock: tap the badge, long-press again or press `B`. Taps elsewhere on the picture no longer move focus. App-side only, with no camera command (upstream works the same way). | S |
 | Safe-area guides | OpenCine `4fba5405` | **Present** before this wave: the GUIDES "Safe areas" tab (action/title 90/80 %, custom 50 to 99 %). `O` toggles GUIDES (`fdc8c0c`). | S |
@@ -99,6 +99,97 @@ The owner asked for these three items to be built. Each row says what was there 
 | VoiceOver and accessibility pass | OpenPocketCine / OpenCine accessibility commits | Cross-cutting UI work | M |
 | Multiview shared-screen refactors | OpenCine Multiview seams (above) | **Rules built** (`72388e9`, `1eae475`). Compared per capability in [`multiview-comparison.md`](multiview-comparison.md). Also added: a "…" options button and battery on every tile, and shared feeds from other phones as Multiview tiles. Desktop Multiview stays demo-only. | L |
 | Other cameras: gyro, Nikon, Insta360 Luna | OpenCine integrations | **Partial** (`56586af`, `c4abf59`; compared in [`camera-integrations.md`](camera-integrations.md)). Nikon Z over Wi-Fi (PTP/IP) is built on phones: pairing confirmation, JPEG live view, record and exposure, WB and focus controls, through a new `PocketTcp` native module (Android compiled; iOS not compiled here). Web and desktop show Nikon as unavailable. Luna: protocol core only, plus a simulated body; BLE auth, the Wi-Fi handoff and HEVC demux remain. Gyro: GCSV/status core only; native IMU logging and the UI remain. Capability tables now decide which controls a non-DJI body shows. Not yet proven on a device. | L each |
+
+## Wave 2 (OpenCine cb2c8653..09ac86b4)
+
+### Fixes and camera compatibility
+
+| Area | Upstream | Status | Ours |
+| --- | --- | --- | --- |
+| Camera roll and tilt to the world level | OpenCine `fafc4fc4` | **Built.** `WorldLevel.gravityFromAngles` and `LevelReading.ingestAngles` (`src/core/gimbal/worldLevel.ts`, upstream `CameraAngleLevelTests` vectors). Nikon: the header's roll and pitch go through the same smoothing, stale and bubble rules instead of a raw readout. Desktop: the status ABI grew `level_roll_hundredth`, `level_tilt_hundredth` and `level_seq` (additive, `OpcCameraStatus` 968 bytes); the Swift core fills them from `0x04/0x05` (`WorldLevel.swift`), and `pm-controller` `level.rs` smooths them into `state.level`. DJI phones keep reading the quaternion directly. | `0aa0a83` |
+| Hold reconnect while the camera is still recording | OpenCine `385565c0` | **Built.** `src/core/connection/sessionRecovery.ts`: the two-attempt budget remembers that the camera was rolling at the drop, the overlay says "Connection lost while recording" / "Camera still rolling.", and a spent budget says the camera "may still be recording". Phones (`NativeCameraSession`) and desktop (`ConnectionState.camera_recording` set on a link loss while recording, cleared at live). Not wired: Nikon (no automatic recovery yet) and Multiview tiles (no refusal signal). | `b52a046` |
+| Remaining record time in hours | OpenCine `ce74f569` | **Built.** `src/core/media/recordingTime.ts`: 60 minutes and over read "1h25m" like the camera; under an hour keeps our "47m". Phones, web demo and desktop (shared card readout). | `dd4e1bd` |
+| Cap the camera-media cache and report what a clear frees | OpenCine `737342c5` | **Built (phones).** `src/core/media/cacheLimit.ts` (20, 30, 40 or 50 GB, default 40): oldest files go first, partial downloads are kept. Settings › Storage › Cache Limit; the clear reports the space freed or "Nothing to remove.". Web and desktop: not shown (no phone media cache). | `08a70a3` |
+| Classify the camera link from measured card reads | OpenCine `a6b02f38` | **Partly built.** `src/core/media/linkSpeed.ts` (upstream classes and labels); phones time each card download and Settings › Connection shows "Card read speed" while live. Not built: upstream's Test Link Speed button and a desktop readout. | `6295881` |
+| Luna Pro and per-body Luna names | OpenCine `d547ac5c`, `7d54e830`, `cfd87ef0` | **Built (core).** `src/core/insta360/lunaModel.ts`: Luna Ultra and the untested Luna Pro, matched without case, spacing or the Insta360 prefix; other cameras and unknown Luna variants are refused by name. The device-information read names any camera. The Ultra's zoom stops follow its profile (1, 2, 3, 6, 15x; telephoto at 3x). No Luna session connects yet, so there is no `insta360-luna-pro` model id. | `6c05181` |
+| 50p and 60p conform targets | OpenCine `e9bd4d6a` (conform half) | **Built.** `src/core/media/conform.ts`: a 100p or 120p clip also conforms to 60, 50 and 48 fps (phones and web); the desktop core adds 48, 50, 59.94 and 60 and the Rust readers take up to 16 targets. The 1.25x desqueeze half came with `d7117d65`. | `a905cf9` |
+| Live session declares its optical zoom stops | OpenCine `d9c1a15c` | **Present.** `ZoomState.opticalMax` per body (Pocket 4 Pro 3x) already drives the optical/digital split. | n/a |
+| Never claim standby while the take is unknown | OpenCine `1aca03fd` (rule only; the rest is Mac toolbar) | **Present.** The live view shows no state word at standby (timecode only), so an unknown take never reads STBY. | n/a |
+
+**Reviewed, not ported, with the reason:**
+
+- `90643795` relay wire revision and the host's look for viewers: the watcher feed is Pocket
+  Monitor's own wire, not upstream's relay framing. Sending the host's LUT to watchers is a
+  feature to decide.
+- `13ee5e13` Low Power sheds scopes: Pocket Monitor has no device-thermal scope cadence to extend.
+- `93cd59ac`, `80f81b97` playback unavailable reason: our sources already fail with their own
+  copy (download or file errors); there is no source that cannot share files over a connection.
+- `86762922` HDMI capture recovery and rate matching: Apple UVC capture; Pocket Monitor has no
+  HDMI or UVC capture source.
+- `b59ab481` same-class sizes in the format picker: DJI bodies offer one size per class; the
+  Nikon picker is the Nikon rows' work.
+- `3cb83397` nothing under the share popup takes a touch: an iOS SwiftUI accessibility fix in
+  upstream's playback host.
+- `7db2230c` revoke monitor work before interface lock changes: a hook on upstream's
+  `MonitorOperatorSessionModel`, which has no counterpart here.
+- `3c0c1c2a` age out quiet sightings, reconnect last cameras: Multiview rows.
+- Nikon (Nikon rows): `d0e5070e` `03d9fb80` `6977d92c` `88308547` `f48c820b` `785d721a`
+  `0fbe06f5` `0c0308d1` `d785a0ac` `a26446e8` `db1bebbc` `468bdb64` `5d24b2a8` `0bb9c5df`
+  `d39f1d35` `24c146a0` `ad29ffa4` `515ae5c4` `5f7db8af` `bd925ca8` `8767b68b` `7a9da008`
+  `17aa755d` `93e7399d` `41f72404` `59ad40d1` `0791da4e` `871780a6` `2a948ef0` `ebc233b6`
+  `a2b6578b` `0b871fa2` `388d8dd4` `dff1a2a7` `abb352e3` `9e38cc0f` `c3bb4402` `802f21f8`
+  `71bd3bdd` `dc6d5de7` `e34b1177` `8bf4c8b2` `057043dc` `dc068b64`.
+- Multiview and timecode jam (Multiview rows): `e5623d16` `cd1749f7` `fede2839` `6b04e344`
+  `7d57c73a` `de3c4ba3`.
+- Reference frames and the LUT split divider (reference rows): `27326326` `14bcd13c` `a7f9c8d0`
+  `e7e957b9` `46569a8f` `8eab3d11` `a0285276` `7fe00411` `a47b07d0` `b92f4575` `6259d5ca`
+  `3ee6cfec` `266627f9` `1fde95bc` `cc2e97eb` `1a8d2290` `5d37e9f1` `295b8534` `cc8fd43d`
+  `b6c30f9a` `9aeab267`.
+- Mac dock, module windows, tabs, toolbar, scroll wheel, Mac network pairing and the virtual
+  webcam (upstream's Mac shell; Pocket Monitor's desktop is the Tauri app): `d24ef798` `ad051bdd`
+  `d46499d2` `80beb12a` `7b186303` `d2168270` `16ea7ffb` `c703aadc` `733ecf30` `0dc7cdc9`
+  `e73461ff` `a1e93a83` `7107d404` `4fbc1cb2` `6ff1c152` `d7dde02b` `653f3e1e` `02a462e1`
+  `136bdf79` `1ef50a52` `243d441f` `20d62c09` `a3c91e1d` `a8835e6c` `7a7e5692` `58612850`
+  `b70babee` `1fdac55d` `e5fa1b11` `e51abccd` `0de0394f` `c66e95da` `1aca03fd` `8a56a495`
+  `2b6c2474` `f57e375d` `953a1ae8` `77809728` `947ba9d8` `7ec4d1ed` `e1c87792` `fbaadc91`
+  `d63d584d` `2c242ec6` `488962ed` `fcfb115d` `b3ab99f7` `24c2419c` `0a674609` `5bc0978e`
+  `50b7cbb1` `5ba856e5` `001fb68d` `fff38291` `96d192f5` `04678ffd` `25663139` `3ea379e6`
+  `d106645a` `53876cdc` `d97db399` `3136fce5` `359caff9` `0bc20c41` `16ee0c86` `3c5075dd`
+  `b9a37a4b` `42c35edd` `463dbb3c` `1d15adb9` `29738769` `4890b8d4` `503c944e` `72bf9336`
+  `5b4aef85` `4e91f400`.
+- String Catalogs and app languages: `4ae3cfa4` `96722031` `44d25a69` `ad4cd9a8` `510ce885`
+  `86134364` `fc2b35a4` `493c57a4` `c65bc7f1` `31f2dbe0` `45930ef1` `2a034623` `516363e4`
+  `9514ecac` `f5ce16a1` `94b9b272` `5550b33b` `a5baae61`.
+- CI, build, pins and style: `b5b5fc30` `d868a0fe` `13636f5c` `fe790e58` `36fab84d` `ba476701`
+  `05ff0bf8` `373af63e` `1c3a64f7` `4dff26c3` `4060ed5e` `c9aeeb41` `eece4730`.
+- Upstream-only tests: `2cf116c7` `3f306027` `c77c0830` `861e49df` `c1aeae59` `88848428`
+  `796009c4`.
+- API snapshot chores: `bf61ba5e` `8593605e` `ebe0cb51` `33e8918e` `2c8e41ce` `cd3f70f8`
+  `8e2a31ae` `72d8a531` `12ff3173` `d4a7aed0` `8cef28d0` `8dfc4500` `c5884142` `a37f604b`
+  `3c4e2b4f` `c6a1e072` `7d5789b6` `196667ed` `d2bd528f` `ecd2ce0b` `70c6408d` `8e559523`
+  `d9326320` `7edd520d` `d0f2cb56` `4731195c` `1a2a96e6`.
+- New features rather than fixes (C items, left to their own wave-2 rows or a later decision):
+  `684d302a` timelapse assembler, `09e3083c` photo review, `f0df5a37` cameras page, `47d9072b`
+  gallery filters, `eadd4afa` window-picked layout, `c8f5c007` values band size, `321eba15`
+  tether scope, `f1209f86` readout tile switches, `432e3258` monitor presets, `b53a44ad` and
+  `e20d1ad1` vocabulary, `d7117d65` frame guide pack, `d73d8de9` tint pad Reset, `e88fa6c9`
+  privacy text, `7f319983` peaking in percent, `045f2cb6` and `6bf3befb` rotation, `0c0ad8ba`
+  docs, `b19e0f40` tray switches, `097f1818` scope calibration, `72664549` settings docs,
+  `fbf9d4d8`, `ab80fddb`, `afa49d25` and `ce439552` refusal notices, `0f2eee22` false colour and
+  zebra, `00d623ef` recording border, `c401d6dc` and `7fbbc54f` focus panel, `ba3d34de` hooks.
+
+### OpenPocketCine 0b352e99..origin/main
+
+- Osmo Pocket 2 protocol survey (`8258150`, `2b7830d`, `f7ca84d`,
+  `67a7dbb`, `98f743b`, `5f677ec`, `cf25066`, `0d7325c`, `c897dc5`, `1cea56c`, `af4b4f4`): docs
+  only, no code. What Pocket 2 support would take is in
+  [`camera-integrations.md`](camera-integrations.md#osmo-pocket-2-protocol-survey-only-not-built).
+- `483f756` and `b70f780` (tests for the conform targets and 1.25x desqueeze): covered by
+  `a905cf9` and `d7117d65`'s row.
+- The rest are Mac module shell (`63ca8f9`, `39ff286`, `234c936`, `b4f0177`, `afb7617`, `e0ef437`,
+  `5fdbe5e`, `59f2811`, `26eb222`), reference frames (`b5f4d5e`, `c2d434b`, `3a176ff`, `35e0a2f`,
+  `b64df1d`, `cf19951`), Multiview tests (`7bc794d`), docs (`120c4d2`, `8c44122`) and pins or
+  build bumps.
 
 ## How far the port got
 
