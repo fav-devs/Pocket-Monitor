@@ -75,6 +75,7 @@ export function discoveredCamera(s: Sighting, savedIds: Set<string>): Discovered
     // the camera itself asks for approval when it is not ready.
     pairable: true,
     saved: savedIds.has(s.id),
+    lastSeen: s.lastSeen,
   };
 }
 

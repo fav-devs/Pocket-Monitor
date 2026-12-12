@@ -58,6 +58,92 @@ describe('computeMultiviewLayout', () => {
     expect(landscape.tiles[0].width / landscape.tiles[0].height).toBeCloseTo(16 / 9, 3);
   });
 
+  // Wave 2 (OpenCine de3c4ba3, MultiviewPresentationLayoutTests).
+  for (const vp of VIEWPORTS) {
+    for (const arrangement of ['side', 'grid', 'grid3x2', 'grid4x2', 'center'] as Arrangement[]) {
+      for (const slots of [4, 6, 8]) {
+        it(`${vp.name} ${arrangement} ${slots} slots: shown tiles apart, inside and clear of the chrome`, () => {
+          const l = computeMultiviewLayout({ ...vp, arrangement, selected: 1, slots, valueCount: 7 });
+          expect(l.tiles).toHaveLength(slots);
+          const shown = l.tiles.filter((t) => !isEmptyRect(t));
+          const capacity = { side: 2, grid: 4, grid3x2: 6, grid4x2: slots, center: slots }[arrangement];
+          expect(shown).toHaveLength(Math.min(capacity, slots));
+          shown.forEach((t, i) => {
+            expect(inside(t, vp.width, vp.height)).toBe(true);
+            shown.slice(i + 1).forEach((o) => expect(intersects(t, o)).toBe(false));
+            [l.record, l.exit, l.network, l.layoutButton, l.fitButton, l.cameraButton, l.addButton, l.tcButton].forEach((c) => expect(intersects(c, t)).toBe(false));
+          });
+        });
+      }
+    }
+  }
+
+  it('side by side shows two 16:9 feeds, centred, and hides the rest', () => {
+    const vp = { width: 852, height: 393, safeArea: { top: 0, leading: 59, bottom: 21, trailing: 0 } };
+    const side = computeMultiviewLayout({ ...vp, arrangement: 'side', selected: 0 });
+    const grid = computeMultiviewLayout({ ...vp, arrangement: 'grid', selected: 0 });
+    const [a, b] = side.tiles;
+    expect(a.y).toBeCloseTo(b.y, 6);
+    expect(b.x).toBeGreaterThan(maxX(a));
+    expect(a.width / a.height).toBeCloseTo(16 / 9, 3);
+    // Our 2 × 2 cells keep 16:9 (upstream's fill the stage), so a pair is at least as large.
+    expect(a.width * a.height).toBeGreaterThanOrEqual(grid.tiles[0].width * grid.tiles[0].height - 0.01);
+    // The pair sits centred in the stage.
+    expect((a.y + maxY(b)) / 2).toBeCloseTo(side.stage.y + side.stage.height / 2, 3);
+    expect(isEmptyRect(side.tiles[2]) && isEmptyRect(side.tiles[3])).toBe(true);
+    const portrait = computeMultiviewLayout({ width: 393, height: 852, safeArea: { top: 59, leading: 0, bottom: 34, trailing: 0 }, arrangement: 'side', selected: 1 });
+    expect(portrait.tiles[0].x).toBeCloseTo(portrait.tiles[1].x, 6);
+    expect(portrait.tiles[1].y).toBeGreaterThan(maxY(portrait.tiles[0]));
+    expect(portrait.tiles[0].width / portrait.tiles[0].height).toBeCloseTo(16 / 9, 3);
+  });
+
+  it('3 × 2 and 4 × 2 turn in portrait, and 4 × 2 adds rows', () => {
+    const cols = (l: ReturnType<typeof computeMultiviewLayout>) => new Set(l.tiles.filter((t) => !isEmptyRect(t)).map((t) => Math.round(t.x))).size;
+    const rows = (l: ReturnType<typeof computeMultiviewLayout>) => new Set(l.tiles.filter((t) => !isEmptyRect(t)).map((t) => Math.round(t.y))).size;
+    const wide = computeMultiviewLayout({ width: 1194, height: 834, arrangement: 'grid3x2', selected: 0, slots: 6 });
+    expect([cols(wide), rows(wide)]).toEqual([3, 2]);
+    const tall = computeMultiviewLayout({ width: 834, height: 1194, arrangement: 'grid3x2', selected: 0, slots: 6 });
+    expect([cols(tall), rows(tall)]).toEqual([2, 3]);
+    const eight = computeMultiviewLayout({ width: 1194, height: 834, arrangement: 'grid4x2', selected: 0, slots: 8 });
+    expect([cols(eight), rows(eight)]).toEqual([4, 2]);
+    const twelve = computeMultiviewLayout({ width: 1194, height: 834, arrangement: 'grid4x2', selected: 0, slots: 12 });
+    expect([cols(twelve), rows(twelve)]).toEqual([4, 3]);
+    const grid = computeMultiviewLayout({ width: 1194, height: 834, arrangement: 'grid', selected: 0, slots: 6 });
+    expect(grid.tiles.slice(0, 4).every((t) => !isEmptyRect(t))).toBe(true);
+    expect(isEmptyRect(grid.tiles[4]) && isEmptyRect(grid.tiles[5])).toBe(true);
+  });
+
+  it('the drag order places each slot at its position', () => {
+    const plain = computeMultiviewLayout({ width: 852, height: 393, arrangement: 'grid', selected: 0 });
+    const moved = computeMultiviewLayout({ width: 852, height: 393, arrangement: 'grid', selected: 0, order: [2, 0, 3, 1] });
+    expect(moved.tiles[2]).toEqual(plain.tiles[0]);
+    expect(moved.tiles[0]).toEqual(plain.tiles[1]);
+    expect(moved.tiles[3]).toEqual(plain.tiles[2]);
+    expect(moved.tiles[1]).toEqual(plain.tiles[3]);
+    const pair = computeMultiviewLayout({ width: 852, height: 393, arrangement: 'side', selected: 2, order: [2, 0, 3, 1] });
+    expect(pair.tiles[2].x).toBeLessThan(pair.tiles[0].x);
+    expect(isEmptyRect(pair.tiles[1]) && isEmptyRect(pair.tiles[3])).toBe(true);
+    for (const [width, height] of [
+      [852, 393],
+      [393, 852],
+    ]) {
+      const c = computeMultiviewLayout({ width, height, arrangement: 'center', selected: 0, order: [0, 3, 1, 2] });
+      const strip = [3, 1, 2].map((s) => c.tiles[s].y);
+      expect(strip).toEqual([...strip].sort((a, b) => a - b));
+    }
+    for (const order of [[0, 1], [0, 0, 1, 2], [0, 1, 2, 4]]) expect(computeMultiviewLayout({ width: 852, height: 393, arrangement: 'grid', selected: 0, order })).toEqual(plain);
+  });
+
+  it('center stage lists the cameras and one empty tile, not every empty slot', () => {
+    const occupied = [true, false, true, false, false, true, false, false];
+    for (const [width, height] of [[1440, 900], [393, 852], [852, 393]]) {
+      const l = computeMultiviewLayout({ width, height, arrangement: 'center', selected: 0, slots: 8, occupied, order: [0, 3, 1, 2, 4, 5, 6, 7] });
+      const shown = l.tiles.flatMap((t, slot) => (t.width > 0 ? [slot] : []));
+      // The cameras (0, 2, 5) and the first empty slot in the drag order (3).
+      expect(shown).toEqual([0, 2, 3, 5]);
+    }
+  });
+
   it('docks sheets beside the picture in landscape and under it in portrait', () => {
     expect(computeMultiviewLayout({ width: 844, height: 390, arrangement: 'center', selected: 0 }).sheet.dock).not.toBeNull();
     const p = computeMultiviewLayout({ width: 390, height: 844, arrangement: 'center', selected: 0 });

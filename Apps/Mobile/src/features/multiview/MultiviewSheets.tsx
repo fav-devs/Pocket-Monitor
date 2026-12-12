@@ -1,4 +1,4 @@
-import { Camera01Icon, EyeIcon, HotspotIcon, StopIcon, Wifi01Icon } from '@hugeicons/core-free-icons';
+import { Camera01Icon, EyeIcon, HotspotIcon, RefreshIcon, StopIcon, Wifi01Icon } from '@hugeicons/core-free-icons';
 import { useEffect, useState } from 'react';
 import { Pressable, Switch, Text, View } from 'react-native';
 import { CameraSessionScope, useCamera, type CameraSession } from '@/camera';
@@ -17,7 +17,7 @@ import { TextField } from '@/components/text-field';
 import { fonts, radius, spacing, type ThemeColors, useTheme, useThemedStyles } from '@/constants/theme';
 import { recordRed } from '@/constants/monitor';
 import { BUILT_IN_LOOKS } from '@/core/media';
-import { MultiviewCopy } from '@/core/multicam';
+import { MultiviewCopy, countWord } from '@/core/multicam';
 import { formatChip } from '@/features/live/format';
 import { WatcherCameraSession } from '@/camera/watcher/WatcherCameraSession';
 import { useWatcherInfo } from '@/features/watcher/useWatcher';
@@ -98,9 +98,15 @@ export function AddCameraSheet({
   onPick,
   onAddAllDemo,
   onNetwork,
+  slots = 4,
+  reconnect,
 }: {
   visible: boolean;
   onClose: () => void;
+  /** The stage's slots (four on a phone): the "full" line counts them. */
+  slots?: number;
+  /** Reconnect last cameras: the remembered cameras seen now, or null to hide the row. */
+  reconnect?: { count: number; onPress: () => void } | null;
   demo: boolean;
   demoChoices: MultiviewCamera[];
   groups: AddGroups;
@@ -137,11 +143,25 @@ export function AddCameraSheet({
       />
     ));
   const feedGroup = feeds.length ? <SettingsGroup label="Shared feeds">{rows(feeds)}</SettingsGroup> : null;
+  // OpenCine `3c0c1c2a`: the last stage's cameras, when any of them is heard nearby again.
+  const reconnectGroup = reconnect?.count ? (
+    <SettingsGroup>
+      <SettingsRow
+        icon={RefreshIcon}
+        title={MultiviewCopy.reconnectLast}
+        subtitle={MultiviewCopy.lastCamerasFound(reconnect.count)}
+        chevron
+        last
+        onPress={reconnect.onPress}
+      />
+    </SettingsGroup>
+  ) : null;
 
   return (
     <Sheet visible={visible} title={showForm ? 'Shared network' : 'Add camera'} onClose={onClose}>
       {demo ? (
         <View style={styles.stack}>
+          {reconnectGroup}
           {demoChoices.length ? (
             <SettingsGroup label="Demo cameras">
               {demoChoices.map((c, i) => (
@@ -149,7 +169,7 @@ export function AddCameraSheet({
               ))}
             </SettingsGroup>
           ) : (
-            <Text style={styles.line}>{MultiviewCopy.full}</Text>
+            <Text style={styles.line}>{`Multiview shows up to ${countWord(slots)} cameras.`}</Text>
           )}
           {demoChoices.length > 1 ? <Button testID="multiview.add.allDemo" title={`Add ${demoChoices.length} demo cameras`} variant="secondary" size="lg" onPress={onAddAllDemo} /> : null}
           {feedGroup}
@@ -178,6 +198,7 @@ export function AddCameraSheet({
               last
             />
           </SettingsGroup>
+          {reconnectGroup}
           {groups.onNetwork.length ? <SettingsGroup label={`On ${network!.ssid}`}>{rows(groups.onNetwork)}</SettingsGroup> : null}
           {groups.toMove.length ? <SettingsGroup label="Cameras">{rows(groups.toMove)}</SettingsGroup> : null}
           {feedGroup}
@@ -199,13 +220,17 @@ export function AddCameraSheet({
 const LOOK_CHOICES: LutSelection[] = ['auto', ...BUILT_IN_LOOKS.map((l) => `look:${l}` as LutSelection)];
 const lookLabel = (s: LutSelection) => (s === 'auto' ? 'Auto' : s.startsWith('look:') ? s.slice(5) : 'Custom');
 
-function ToggleLine({ title, value, onChange }: { title: string; value: boolean; onChange: (v: boolean) => void }) {
+/** A titled switch row; `detail` is a short value before the switch (e.g. "2.39", "Some"). */
+export function ToggleLine({ title, value, onChange, detail, testID }: { title: string; value: boolean; onChange: (v: boolean) => void; detail?: string | null; testID?: string }) {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
   return (
     <View style={styles.toggleLine}>
       <Text style={styles.toggleTitle}>{title}</Text>
-      <Switch accessibilityLabel={title} value={value} onValueChange={onChange} trackColor={{ true: colors.primary, false: colors.surfaceStrong }} />
+      <View style={styles.toggleEnd}>
+        {detail ? <Text style={styles.toggleDetail}>{detail}</Text> : null}
+        <Switch testID={testID} accessibilityLabel={title} accessibilityValue={detail ? { text: detail } : undefined} value={value} onValueChange={onChange} trackColor={{ true: colors.primary, false: colors.surfaceStrong }} />
+      </View>
     </View>
   );
 }
@@ -322,6 +347,8 @@ export function CameraSettingsSheet({
               <ToggleLine title="Zebra" value={look.zebra} onChange={(v) => onLook({ zebra: v })} />
               <ToggleLine title="False Color" value={look.falseColor} onChange={(v) => onLook({ falseColor: v })} />
               <ToggleLine title="Mono" value={look.mono} onChange={(v) => onLook({ mono: v })} />
+              <ToggleLine title="Guides" value={look.guides} onChange={(v) => onLook({ guides: v })} />
+              <ToggleLine title="Audio meter" value={look.meters} onChange={(v) => onLook({ meters: v })} />
             </FieldSection>
             <View style={styles.actions}>
               {shown.tile.feed ? <FeedActions tile={shown.tile} session={shown.session} onRecord={onRecord} /> : null}
@@ -430,6 +457,8 @@ function createStyles(colors: ThemeColors) {
     actions: { gap: spacing.sm },
     toggleLine: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const, minHeight: 44 },
     toggleTitle: { fontFamily: fonts.medium, fontSize: 15, color: colors.foreground },
+    toggleEnd: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm },
+    toggleDetail: { fontFamily: fonts.medium, fontSize: 13, color: colors.mutedForeground, fontVariant: ['tabular-nums' as const] },
     values: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: spacing.sm },
     valueCell: { minWidth: 76, flexGrow: 1, paddingVertical: 10, paddingHorizontal: 12, borderRadius: radius.md, backgroundColor: colors.surface },
     value: { fontFamily: fonts.semibold, fontSize: 15, color: colors.foreground, fontVariant: ['tabular-nums' as const] },

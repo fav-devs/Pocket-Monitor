@@ -37,9 +37,13 @@ export interface TileLook {
   zebra: boolean;
   falseColor: boolean;
   mono: boolean;
+  /** Frame guides on this tile's picture (the app's guide ratios; wave 2, OpenCine `7d57c73a`). */
+  guides: boolean;
+  /** This tile's audio meter, when its camera reports levels. On by default: a dead mic shows at once. */
+  meters: boolean;
 }
 
-export const DEFAULT_LOOK: TileLook = { lut: true, selection: 'auto', peaking: false, zebra: false, falseColor: false, mono: false };
+export const DEFAULT_LOOK: TileLook = { lut: true, selection: 'auto', peaking: false, zebra: false, falseColor: false, mono: false, guides: false, meters: true };
 
 export type TilePhase = 'empty' | 'connecting' | 'live' | 'waiting' | 'reconnecting' | 'failed';
 

@@ -3,7 +3,7 @@ import { initialCameraState } from '../defaults';
 import type { CameraSession, SessionEvent } from '../session';
 import type { CameraState, ConnectionPhase } from '../types';
 import { MultiviewCoordinator, TILE_COUNT } from './MultiviewCoordinator';
-import { StageReducers, cameraFromJournal, fromStored, initialStage, lookFor, toJournal } from './stage';
+import { StageReducers, cameraFromJournal, fromStored, initialStage, lookFor, lookSwitch, toJournal } from './stage';
 import { DEFAULT_LOOK, type MultiviewCamera } from './types';
 
 /** A camera session whose link, recording and failures the test drives. */
@@ -75,7 +75,7 @@ const cam = (n: number, path = false): MultiviewCamera => ({
   ...(path ? { path: { kind: 'station' as const, ssid: 'Studio' } } : {}),
 });
 
-function stage(opts: { restore?: (s: FakeSession) => Promise<'restored' | 'deferred' | 'failed'> } = {}) {
+function stage(opts: { restore?: (s: FakeSession) => Promise<'restored' | 'deferred' | 'failed'>; entries?: number; order?: number[] } = {}) {
   const sessions: FakeSession[] = [];
   const members: (MultiviewCamera | null)[][] = [];
   const notices: string[] = [];
@@ -88,6 +88,8 @@ function stage(opts: { restore?: (s: FakeSession) => Promise<'restored' | 'defer
     restoreAccessPoint: opts.restore ? (s) => opts.restore!(s as FakeSession) : undefined,
     onMembersChanged: (m) => members.push(m),
     restoreRetryMs: 100,
+    ...(opts.entries ? { budget: { entries: opts.entries, decoders: opts.entries } } : {}),
+    ...(opts.order ? { slotOrder: () => opts.order! } : {}),
   });
   c.onNotice((n) => notices.push(n.message));
   return { c, sessions, members, notices };
@@ -126,6 +128,20 @@ describe('MultiviewCoordinator', () => {
     expect(await c.add(cam(9))).toBe(false);
     expect(notices).toEqual(['This camera is already in Multiview.', 'Multiview shows up to four cameras.']);
     expect(c.getSnapshot().members).toBe(TILE_COUNT);
+  });
+
+  it('the budget sets the slots, and Add camera follows the operator order (wave 2)', async () => {
+    const s = stage({ entries: 8, order: [7, 6, 5, 4, 3, 2, 1, 0] });
+    expect(s.c.slotCount).toBe(8);
+    expect(s.c.getSnapshot().tiles).toHaveLength(8);
+    void s.c.add(cam(1));
+    await vi.advanceTimersByTimeAsync(700);
+    expect(s.c.getSnapshot().tiles[7].camera?.id).toBe('cam-1');
+    expect(s.c.firstEmptySlot()).toBe(6);
+    for (let i = 2; i <= 8; i++) void s.c.add(cam(i));
+    await vi.advanceTimersByTimeAsync(600 * 8);
+    expect(await s.c.add(cam(9))).toBe(false);
+    expect(s.notices).toContain('Multiview shows up to eight cameras.');
   });
 
   it('removing a tile closes only its link and keeps the others', async () => {
@@ -456,8 +472,9 @@ describe('Multiview stage reducers and journal', () => {
     expect(s).toMatchObject({ selected: 2, layout: 'center' });
     s = StageReducers.toggleLayout(s);
     expect(s.layout).toBe('grid');
+    // The largest stage has eight slots; the screen clamps to its own stage.
     s = StageReducers.select(s, 9);
-    expect(s.selected).toBe(3);
+    expect(s.selected).toBe(7);
     expect(StageReducers.toggleFill(s).fill).toBe(true);
   });
 
@@ -477,6 +494,35 @@ describe('Multiview stage reducers and journal', () => {
     expect(s.pendingReset.map((c) => c.id)).toEqual(['cam-1']);
     s = StageReducers.returned(s, ['cam-1']);
     expect(s.pendingReset).toEqual([]);
+  });
+
+  it('the layout picker and joins keep every camera on a shown tile; a drag trades places (wave 2)', () => {
+    let s = StageReducers.chooseLayout({ ...initialStage(), selected: 3 }, 'side', [cam(1), null, null, cam(4)]);
+    expect(s).toMatchObject({ layout: 'side', order: [0, 3, 2, 1], selected: 3 });
+    s = StageReducers.members(s, [cam(1), cam(2), null, cam(4)]);
+    expect(s.layout).toBe('grid');
+    s = StageReducers.move(s, 2, 0, 4);
+    expect(s.order).toEqual([2, 3, 0, 1]);
+    expect(StageReducers.move(s, 2, 9, 4)).toBe(s);
+    // The journal remembers the last stage that had cameras.
+    s = StageReducers.members(s, [null, null, null, null]);
+    expect(s.cameras).toEqual([]);
+    expect(s.remembered.map((c) => c.id)).toEqual(['cam-1', 'cam-2', 'cam-4']);
+    const back = fromStored(JSON.parse(JSON.stringify({ ...s, layout: 'grid4x2' })));
+    expect(back).toMatchObject({ layout: 'grid4x2', order: [2, 3, 0, 1] });
+    expect(back.remembered.map((c) => c.id)).toEqual(['cam-1', 'cam-2', 'cam-4']);
+  });
+
+  it('an all-tiles switch sets every camera and reads mixed in between', () => {
+    let s = StageReducers.setLook(initialStage(), 'cam-1', { guides: true });
+    expect(lookSwitch(s, ['cam-1', 'cam-2'], 'guides')).toBe('mixed');
+    s = StageReducers.setLookAll(s, ['cam-1', 'cam-2'], { guides: true, falseColor: true });
+    expect(lookSwitch(s, ['cam-1', 'cam-2'], 'guides')).toBe('on');
+    expect(lookSwitch(s, ['cam-1', 'cam-2'], 'falseColor')).toBe('on');
+    expect(lookSwitch(s, ['cam-1', 'cam-2'], 'meters')).toBe('on');
+    expect(lookSwitch(s, [], 'meters')).toBe('off');
+    // Older stores lack guides and meters: they read as the defaults.
+    expect(lookFor({ looks: { old: { lut: true, selection: 'auto', peaking: false, zebra: false, falseColor: false, mono: false } as never } }, 'old')).toEqual(DEFAULT_LOOK);
   });
 
   it('keeps a per-camera look', () => {

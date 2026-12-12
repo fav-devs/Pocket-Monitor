@@ -1,5 +1,6 @@
 /**
- * Multiview's stage: up to four camera sessions side by side, each with its own link, picture,
+ * Multiview's stage: up to four camera sessions side by side (more where the budget allows, as the
+ * demo stage does), each with its own link, picture,
  * watchdog and recovery, plus the group pieces that belong to the stage (a serial Bluetooth turn
  * for connects, bounded per-tile recovery, strict group record with per-camera confirmation, and
  * the exit that returns cameras to their own Wi-Fi).
@@ -33,6 +34,7 @@ import {
   admissionReasons,
   admissionText,
   djiMultiviewPolicy,
+  firstFreeSlot,
   hostHeldElsewhere,
   repairAllowed,
   type AdmissionBudget,
@@ -57,6 +59,7 @@ import type { CameraSession, ConnectOptions } from '../session';
 import type { CameraNotice, DiscoveredCamera, SavedCamera, ShootingMode } from '../types';
 import type { MultiviewCamera, StageSnapshot, TilePhase, TileSnapshot } from './types';
 
+/** The phone stage's slots (the default budget's four entries). */
 export const TILE_COUNT = 4;
 
 const PHOTO_MODES: ShootingMode[] = ['photo', 'panorama', 'night'];
@@ -84,8 +87,10 @@ export interface CoordinatorDeps {
   restoreRetryMs?: number;
   /** Which cameras may join and show a picture (default: DJI's). */
   policy?: MultiviewCameraPolicy<MultiviewCamera>;
-  /** The app's tested limits (default four cameras, four decoders). */
+  /** The app's tested limits (default four cameras, four decoders). Its `entries` set the slots. */
   budget?: AdmissionBudget;
+  /** The operator's tile order (slot at each position): Add camera's first free slot follows it. */
+  slotOrder?(): number[];
   /**
    * Whether this phone is on the shared Wi-Fi now (null: cannot tell). Asked once a tick while a
    * member uses a station network; absent, the path counts as ready.
@@ -156,7 +161,9 @@ export function connectTarget(camera: MultiviewCamera): DiscoveredCamera | Saved
 }
 
 export class MultiviewCoordinator {
-  private readonly tiles: TileRuntime[] = Array.from({ length: TILE_COUNT }, emptyRuntime);
+  /** One runtime per slot: the budget's entries (four unless the app tested more). */
+  private readonly tiles: TileRuntime[];
+  readonly slotCount: number;
   private readonly listeners = new Set<() => void>();
   private readonly noticeListeners = new Set<NoticeListener>();
   private snapshot: StageSnapshot;
@@ -182,6 +189,8 @@ export class MultiviewCoordinator {
     this.sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.log = deps.log ?? (() => {});
     this.policy = deps.policy ?? djiMultiviewPolicy;
+    this.slotCount = Math.max(1, Math.floor(deps.budget?.entries ?? TILE_COUNT));
+    this.tiles = Array.from({ length: this.slotCount }, emptyRuntime);
     this.snapshot = this.build(null);
   }
 
@@ -309,23 +318,23 @@ export class MultiviewCoordinator {
   /** Leaves without returning cameras to their Wi-Fi (screen unmounted). Recording continues. */
   dispose(): void {
     this.stop();
-    for (let slot = 0; slot < TILE_COUNT; slot++) this.clearSlot(slot, true);
+    for (let slot = 0; slot < this.slotCount; slot++) this.clearSlot(slot, true);
     this.publish();
   }
 
   // ───────────────────────────── members ─────────────────────────────
 
+  /** The first empty slot in the operator's order. */
   firstEmptySlot(): number | null {
-    const i = this.tiles.findIndex((t) => !t.camera);
-    return i < 0 ? null : i;
+    return firstFreeSlot(this.deps.slotOrder?.() ?? [], this.slotCount, (s) => !this.tiles[s].camera);
   }
 
   /** Adds `camera` to `slot` (default: the first empty one) and connects it in its turn. */
   async add(camera: MultiviewCamera, slot: number | null = null): Promise<boolean> {
     if (this.closing) return false;
     const target = slot ?? this.firstEmptySlot();
-    if (target == null || target < 0 || target >= TILE_COUNT) {
-      this.notice(MultiviewCopy.full, 'warning');
+    if (target == null || target < 0 || target >= this.slotCount) {
+      this.notice(admissionText([{ kind: 'over-limit', limit: this.slotCount }]), 'warning');
       return false;
     }
     if (this.tiles.some((t) => t.camera?.id === camera.id)) {
@@ -374,7 +383,7 @@ export class MultiviewCoordinator {
   admission(camera: MultiviewCamera, slot: number | null = null): string {
     const request = (c: MultiviewCamera) => ({ id: c.id, network: c.path?.ssid ?? null, decoders: c.feed || c.demoScene || this.policy.hasPreview(c) ? 1 : 0 });
     const members = this.tiles.flatMap((t, i) => (t.camera && i !== slot ? [request(t.camera)] : []));
-    const reasons = admissionReasons(request(camera), this.qualification(camera), members, this.deps.budget ?? { entries: TILE_COUNT, decoders: TILE_COUNT });
+    const reasons = admissionReasons(request(camera), this.qualification(camera), members, this.deps.budget ?? { entries: this.slotCount, decoders: this.slotCount });
     return admissionText(reasons);
   }
 
@@ -717,7 +726,7 @@ export class MultiviewCoordinator {
     const pending = members.filter((_, i) => !returns[i]).map((m) => m.camera!);
     await Promise.all(members.map(({ session }) => session!.disconnect().catch(() => {})));
     // The journal keeps the closed stage's cameras (for a later restore); only the links go.
-    for (let slot = 0; slot < TILE_COUNT; slot++) this.clearSlot(slot, false);
+    for (let slot = 0; slot < this.slotCount; slot++) this.clearSlot(slot, false);
     this.closing = false;
     this.publish();
     this.log(`multiview: closed, ${pending.length} camera(s) still on the shared network`);

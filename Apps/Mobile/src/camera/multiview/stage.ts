@@ -4,7 +4,20 @@
  * owed a return to their own Wi-Fi, and each camera's tile look. Sessions never enter it.
  * Values and rules after OpenCine `MultiviewStageState` + `MultiviewStageJournal`.
  */
-import { MULTIVIEW_TILE_COUNT, cleanupTargets, validateStage, type JournalCamera, type JournalStage, type StageLayout } from '@/core/multicam';
+import {
+  MULTIVIEW_MAX_SLOTS,
+  chooseLayout,
+  cleanupTargets,
+  fittingCameras,
+  isStageLayout,
+  moveSlot,
+  revealOccupied,
+  storedOrder,
+  validateStage,
+  type JournalCamera,
+  type JournalStage,
+  type StageLayout,
+} from '@/core/multicam';
 import type { CameraModelId } from '../types';
 import { DEFAULT_LOOK, type MultiviewCamera, type MultiviewNetwork, type TileLook } from './types';
 
@@ -19,6 +32,10 @@ export interface StageValues {
   pendingReset: JournalCamera[];
   /** Tile look per camera id; a camera keeps its look across stages. */
   looks: Record<string, TileLook>;
+  /** The slot at each position (the operator's drags); empty is slot order. */
+  order: number[];
+  /** The cameras of the last stage that had any (Reconnect last cameras). */
+  remembered: JournalCamera[];
 }
 
 export const initialStage = (): StageValues => ({
@@ -29,9 +46,12 @@ export const initialStage = (): StageValues => ({
   cameras: [],
   pendingReset: [],
   looks: {},
+  order: [],
+  remembered: [],
 });
 
-const clampSlot = (n: number) => Math.min(MULTIVIEW_TILE_COUNT - 1, Math.max(0, Math.round(Number.isFinite(n) ? n : 0)));
+const clampSlot = (n: number) => Math.min(MULTIVIEW_MAX_SLOTS - 1, Math.max(0, Math.round(Number.isFinite(n) ? n : 0)));
+const occupiedSlots = (cameras: (MultiviewCamera | null)[]) => cameras.flatMap((c, slot) => (c ? [slot] : []));
 
 export function journalCamera(camera: MultiviewCamera, slot: number, look?: TileLook): JournalCamera {
   return {
@@ -56,6 +76,16 @@ export function cameraFromJournal(j: JournalCamera, network: MultiviewNetwork | 
 
 export const StageReducers = {
   setLayout: (s: StageValues, layout: StageLayout): StageValues => (s.layout === layout ? s : { ...s, layout }),
+  /** The layout picker: `layout`, with every camera on the stage kept on a shown tile. */
+  chooseLayout: (s: StageValues, layout: StageLayout, cameras: (MultiviewCamera | null)[]): StageValues => ({
+    ...s,
+    ...chooseLayout(s, cameras.length, layout, occupiedSlots(cameras)),
+  }),
+  /** A drag: `slot` trades places with the tile at `position` (Move earlier / later too). */
+  move: (s: StageValues, slot: number, position: number, slots: number): StageValues => {
+    const next = moveSlot(s, slots, slot, position);
+    return next === s ? s : { ...s, order: next.order };
+  },
   toggleLayout: (s: StageValues): StageValues => ({ ...s, layout: s.layout === 'grid' ? 'center' : 'grid' }),
   select: (s: StageValues, slot: number): StageValues => {
     const selected = clampSlot(slot);
@@ -74,7 +104,15 @@ export const StageReducers = {
     const list = cameras.flatMap((c, slot) => (c ? [journalCamera(c, slot, s.looks[c.id])] : []));
     const owed = list.filter((c) => !c.demoScene && cameras[c.slot]?.path);
     const selected = cameras[s.selected] || !list.length ? s.selected : list[0].slot;
-    return { ...s, cameras: list, pendingReset: cleanupTargets(s.pendingReset, owed), selected };
+    // A camera that joined past the shown tiles grows the layout or moves onto an empty tile.
+    const shown = list.length ? revealOccupied({ layout: s.layout, selected, order: s.order }, cameras.length, occupiedSlots(cameras)) : { layout: s.layout, selected, order: s.order };
+    return {
+      ...s,
+      ...shown,
+      cameras: list,
+      pendingReset: cleanupTargets(s.pendingReset, owed),
+      remembered: list.length ? list : s.remembered,
+    };
   },
   /** Cameras confirmed back on their own Wi-Fi leave the cleanup ledger; the rest stay owed. */
   returned: (s: StageValues, returnedIds: string[]): StageValues => ({
@@ -85,9 +123,26 @@ export const StageReducers = {
     ...s,
     looks: { ...s.looks, [cameraId]: { ...(s.looks[cameraId] ?? DEFAULT_LOOK), ...patch } },
   }),
+  /** An all-tiles switch: the same change on every camera's own look. */
+  setLookAll: (s: StageValues, cameraIds: string[], patch: Partial<TileLook>): StageValues => {
+    const looks = { ...s.looks };
+    for (const id of cameraIds) looks[id] = { ...(looks[id] ?? DEFAULT_LOOK), ...patch };
+    return { ...s, looks };
+  },
 };
 
-export const lookFor = (s: Pick<StageValues, 'looks'>, cameraId: string | undefined): TileLook => (cameraId && s.looks[cameraId]) || DEFAULT_LOOK;
+/** An all-tiles switch's state over `cameraIds`: on when every tile has it, mixed when some. */
+export function lookSwitch(s: Pick<StageValues, 'looks'>, cameraIds: string[], key: 'lut' | 'guides' | 'falseColor' | 'meters'): 'on' | 'off' | 'mixed' {
+  if (!cameraIds.length) return 'off';
+  const on = cameraIds.filter((id) => lookFor(s, id)[key]).length;
+  return on === cameraIds.length ? 'on' : on === 0 ? 'off' : 'mixed';
+}
+
+/** A camera's look, with the fields older stores lack filled from the defaults. */
+export const lookFor = (s: Pick<StageValues, 'looks'>, cameraId: string | undefined): TileLook => {
+  const saved = cameraId ? s.looks[cameraId] : undefined;
+  return saved ? { ...DEFAULT_LOOK, ...saved } : DEFAULT_LOOK;
+};
 
 /** The journal value written for a relaunch (`MultiviewStageJournal.Stage`). */
 export function toJournal(s: StageValues): JournalStage {
@@ -100,6 +155,7 @@ export function toJournal(s: StageValues): JournalStage {
     fill: s.fill,
     cameras: s.cameras,
     pendingReset: s.pendingReset,
+    ...(s.remembered.length ? { remembered: s.remembered } : {}),
   };
 }
 
@@ -117,14 +173,18 @@ export function fromStored(raw: unknown): StageValues {
     fill: r.fill,
     cameras: r.cameras ?? [],
     pendingReset: r.pendingReset ?? [],
-  });
+    remembered: Array.isArray(r.remembered) ? r.remembered : undefined,
+  }, MULTIVIEW_MAX_SLOTS);
   const looks = r.looks && typeof r.looks === 'object' ? r.looks : {};
+  const order = Array.isArray(r.order) ? storedOrder(r.order, r.order.length) : [];
   if (!journal) {
     return {
       ...base,
-      layout: r.layout === 'center' ? 'center' : 'grid',
+      layout: isStageLayout(r.layout) ? r.layout : 'grid',
       fill: !!r.fill,
       looks,
+      order,
+      remembered: Array.isArray(r.remembered) ? fittingCameras(r.remembered, MULTIVIEW_MAX_SLOTS) : [],
     };
   }
   return {
@@ -135,5 +195,7 @@ export function fromStored(raw: unknown): StageValues {
     cameras: journal.cameras,
     pendingReset: journal.pendingReset,
     looks,
+    order,
+    remembered: journal.remembered ?? [],
   };
 }

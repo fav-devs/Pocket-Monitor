@@ -48,6 +48,11 @@ export interface DiscoveredCamera {
   pairable: boolean;
   /** True when the camera is already saved on this device. */
   saved: boolean;
+  /**
+   * Optional (additive, wave 2). When the scan last heard this camera (ms, the session's clock).
+   * Multiview's Add list drops a camera unheard for its sighting lifetime.
+   */
+  lastSeen?: number;
 }
 
 /** How this device reaches the camera after first pairing. */

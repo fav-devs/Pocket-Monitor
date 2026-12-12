@@ -1,6 +1,8 @@
 import { Add01Icon, EyeIcon, MoreHorizontalIcon, RefreshIcon } from '@hugeicons/core-free-icons';
-import { memo } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { memo, useMemo, useState } from 'react';
+import { Pressable, Text, View, type LayoutRectangle } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { CameraSessionScope, useCamera, useCameraSession } from '@/camera';
 import type { TileLook, TileSnapshot } from '@/camera/multiview/types';
 import { WatcherCameraSession } from '@/camera/watcher/WatcherCameraSession';
@@ -9,11 +11,15 @@ import { Spinner } from '@/components/spinner';
 import { Squircle } from '@/components/squircle';
 import { fonts, type ThemeColors, useThemedStyles } from '@/constants/theme';
 import { recordRed } from '@/constants/monitor';
+import { GuidesOverlay } from '@/features/assists/overlays/Framing';
+import { AudioMeter, useAudioBallistics } from '@/features/assists/overlays/Meters';
 import { onVideo, rectStyle, textShadow } from '@/features/live/chrome/primitives';
 import { elapsedLabel, formatChip } from '@/features/live/format';
+import { haptics } from '@/features/live/haptics';
 import type { Rect } from '@/features/live/layout/fieldMonitorLayout';
 import { CameraBatteryGauge, LinkGauge } from '@/features/live/status/LiveTelemetry';
 import LivePicture from '@/features/picture/LivePicture';
+import { useAssists } from '@/state/assists';
 import { lookBadge, useTileEffects } from './tileLook';
 
 /** Thumbnails say what the link is doing in one word; the large tile says it in full. */
@@ -35,21 +41,81 @@ interface TileProps {
   selected: boolean;
   /** Center stage's large picture. */
   large: boolean;
+  /** The tile's letter by position (A, B, …), after OpenCine's tile letters. */
+  letter: string;
   onPress: () => void;
   onLongPress: () => void;
   /** The tile's camera options (look, record, reconnect, remove). */
   onOptions: () => void;
   onReconnect: () => void;
+  /** A drag ended at window point (x, y): the stage swaps this tile with the one under it. */
+  onDrop: (slot: number, x: number, y: number) => void;
+  /** Move earlier (-1) or later (+1) by one position (accessibility actions). */
+  onStep: (slot: number, step: -1 | 1) => void;
+}
+
+/** How far a held tile may move before release still counts as a long press (options). */
+const STILL = 10;
+
+/**
+ * Long press, then drag: the tile lifts and follows the finger, and the stage swaps it with the
+ * tile it is dropped on (OpenCine `de3c4ba3` drag to reorder). A long press without a drag opens
+ * the camera's options; a tap is the tile's press.
+ */
+function useTileGesture(props: TileProps) {
+  const { tile, onPress, onLongPress, onDrop } = props;
+  const dx = useSharedValue(0);
+  const dy = useSharedValue(0);
+  const lift = useSharedValue(0);
+  const [dragging, setDragging] = useState(false);
+  const gesture = useMemo(() => {
+    const pan = Gesture.Pan()
+      .runOnJS(true)
+      .activateAfterLongPress(400)
+      .onStart(() => {
+        haptics.selection();
+        setDragging(true);
+        lift.value = withTiming(1, { duration: 120 });
+      })
+      .onUpdate((e) => {
+        dx.value = e.translationX;
+        dy.value = e.translationY;
+      })
+      .onEnd((e) => {
+        if (Math.hypot(e.translationX, e.translationY) < STILL) onLongPress();
+        else onDrop(tile.slot, e.absoluteX, e.absoluteY);
+      })
+      .onFinalize(() => {
+        dx.value = withTiming(0, { duration: 160 });
+        dy.value = withTiming(0, { duration: 160 });
+        lift.value = withTiming(0, { duration: 160 });
+        setDragging(false);
+      });
+    const tap = Gesture.Tap()
+      .runOnJS(true)
+      .maxDuration(400)
+      .onEnd((_e, ok) => {
+        if (ok) onPress();
+      });
+    return Gesture.Race(pan, tap);
+  }, [tile.slot, onPress, onLongPress, onDrop, dx, dy, lift]);
+  const moving = useAnimatedStyle(() => ({
+    transform: [{ translateX: dx.value }, { translateY: dy.value }, { scale: 1 + lift.value * 0.04 }],
+    opacity: 1 - lift.value * 0.1,
+  }));
+  return { gesture, moving, dragging };
 }
 
 /**
- * One Multiview slot: the camera's own picture (its look), name, REC tally and link health over
- * it, and its connection state when it is not live. A recording camera gets the tally border.
- * Empty slots are an Add well.
+ * One Multiview slot: the camera's own picture (its look), letter, name, REC tally and link health
+ * over it, its guides and audio meter when the tile shows them, and its connection state when it
+ * is not live. A recording camera gets the tally border. Empty slots are an Add well (and a place
+ * to drop a dragged tile).
  */
 export const MultiviewTile = memo(function MultiviewTile(props: TileProps) {
   const styles = useThemedStyles(createStyles);
   const { tile, rect } = props;
+  const { gesture, moving, dragging } = useTileGesture(props);
   if (!tile.session || !tile.camera) {
     const compact = rect.width < 160;
     return (
@@ -68,22 +134,25 @@ export const MultiviewTile = memo(function MultiviewTile(props: TileProps) {
     );
   }
   return (
-    <View testID={`multiview.tile.${tile.slot}`} style={[rectStyle(rect), styles.tile]}>
+    <Animated.View testID={`multiview.tile.${tile.slot}`} style={[rectStyle(rect), styles.tile, dragging && styles.lifted, moving]}>
       <CameraSessionScope session={tile.session}>
-        <TileBody {...props} />
+        <TileBody {...props} gesture={gesture} />
       </CameraSessionScope>
-    </View>
+    </Animated.View>
   );
 });
 
-function TileBody({ tile, rect, look, fill, selected, large, onPress, onLongPress, onOptions, onReconnect }: TileProps) {
+function TileBody({ tile, rect, look, fill, selected, large, letter, onPress, onLongPress, onOptions, onReconnect, onStep, gesture }: TileProps & { gesture: ReturnType<typeof useTileGesture>['gesture'] }) {
   const styles = useThemedStyles(createStyles);
   const session = useCameraSession();
   // `session.video` changes with the link phase; re-render on it.
   useCamera((s) => s.connection.phase);
   const elapsed = useCamera((s) => (s.recording.recording ? s.recording.elapsedSec : -1));
+  const timecode = useCamera((s) => s.recording.timecode);
   const format = useCamera((s) => formatChip(s.format.resolution, s.format.fps));
   const effects = useTileEffects(look);
+  const guides = useAssists((s) => s.options.guides);
+  const [picture, setPicture] = useState<LayoutRectangle | null>(null);
   const compact = rect.width < 200;
   // Thumbnails: name and REC dot; the take time and format belong to the large picture.
   const small = !large && rect.width < 300;
@@ -92,36 +161,78 @@ function TileBody({ tile, rect, look, fill, selected, large, onPress, onLongPres
   const badge = lookBadge(look);
   const busy = tile.phase === 'connecting' || tile.phase === 'waiting' || tile.phase === 'reconnecting';
   const note = tile.recordNote && tile.recordNote !== 'Recording' && tile.recordNote !== 'Recording stopped' ? tile.recordNote : null;
+  // The meter needs room for its two bars and the name and options around it.
+  const meterHeight = Math.min(large ? 120 : 84, rect.height - 84);
+  const showMeter = live && look.meters && rect.width >= 150 && meterHeight >= 48;
+  // Battery and link need room beside the name; a small tile keeps the name.
+  const gauges = live && rect.width >= 260;
+  const showTimecode = live && !!timecode && !small;
 
   return (
     <>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={tile.camera!.name}
-        accessibilityValue={{ text: recording ? 'Recording' : tile.status }}
-        accessibilityHint={large ? undefined : 'Shows this camera large'}
-        accessibilityState={{ selected }}
-        onPress={onPress}
-        onLongPress={onLongPress}
-        delayLongPress={450}
-        style={styles.fill}
-      >
+      <GestureDetector gesture={gesture}>
+        <View
+          accessible
+          accessibilityRole="button"
+          accessibilityLabel={`${letter} ${tile.camera!.name}`}
+          accessibilityValue={{ text: recording ? 'Recording' : tile.status }}
+          accessibilityHint={large ? undefined : 'Shows this camera large'}
+          accessibilityState={{ selected }}
+          accessibilityActions={[
+            { name: 'activate' },
+            { name: 'longpress', label: 'Options' },
+            { name: 'moveEarlier', label: 'Move earlier' },
+            { name: 'moveLater', label: 'Move later' },
+          ]}
+          onAccessibilityAction={(e) => {
+            const name = e.nativeEvent.actionName;
+            if (name === 'activate') onPress();
+            else if (name === 'longpress') onLongPress();
+            else if (name === 'moveEarlier') onStep(tile.slot, -1);
+            else if (name === 'moveLater') onStep(tile.slot, 1);
+          }}
+          style={styles.fill}
+        >
+          <View pointerEvents="none" style={styles.fill}>
+            <LivePicture
+              source={session.video}
+              resizeMode={fill ? 'fill' : 'fit'}
+              effects={effects}
+              publishSamples={selected}
+              onPictureRect={setPicture}
+              demoScene={session instanceof WatcherCameraSession && session.simulated ? 'studio' : undefined}
+            />
+          </View>
+        </View>
+      </GestureDetector>
+
+      {/* The app's frame guides, compact: the primary ratio's tag only, no safe areas. */}
+      {live && look.guides && picture ? (
         <View pointerEvents="none" style={styles.fill}>
-          <LivePicture
-            source={session.video}
-            resizeMode={fill ? 'fill' : 'fit'}
-            effects={effects}
-            publishSamples={selected}
-            demoScene={session instanceof WatcherCameraSession && session.simulated ? 'studio' : undefined}
+          <GuidesOverlay
+            feed={picture}
+            size={{ width: rect.width, height: rect.height }}
+            selected={guides.selected}
+            mask={guides.mask}
+            style={guides.style}
+            last={guides.last}
+            compact
           />
         </View>
-      </Pressable>
+      ) : null}
+
+      {showMeter ? (
+        <View pointerEvents="none" style={[styles.meter, { top: (rect.height - meterHeight) / 2 }]}>
+          <TileAudioMeter height={meterHeight} />
+        </View>
+      ) : null}
 
       {/* Name and tally, top leading. */}
-      <View pointerEvents="none" style={[styles.topRow, small && styles.topRowSmall, compact && styles.topRowCompact]}>
+      <View pointerEvents="none" style={[styles.topRow, small && styles.topRowSmall, !gauges && styles.topRowBare, compact && styles.topRowCompact]}>
         <View style={[styles.namePill, compact && styles.namePillCompact]}>
           {recording ? <View style={[styles.recDot, { backgroundColor: recordRed }]} /> : null}
           {tile.feed && !recording ? <Icon icon={EyeIcon} size={compact ? 11 : 13} color={onVideo.ink} /> : null}
+          <Text style={[styles.letter, compact && styles.nameCompact]}>{letter}</Text>
           <Text numberOfLines={1} style={[styles.name, compact && styles.nameCompact]}>
             {tile.camera!.name}
           </Text>
@@ -130,7 +241,7 @@ function TileBody({ tile, rect, look, fill, selected, large, onPress, onLongPres
       </View>
 
       {/* Battery and link, top trailing (large tiles also show the format). */}
-      {live && !compact ? (
+      {gauges ? (
         <View pointerEvents="box-none" style={styles.topTrailing}>
           {large ? (
             <View style={styles.smallPill}>
@@ -144,8 +255,15 @@ function TileBody({ tile, rect, look, fill, selected, large, onPress, onLongPres
 
 
       {/* Look and record note, bottom leading. */}
-      {(badge && !compact && live) || note ? (
+      {(badge && !compact && live) || note || showTimecode ? (
         <View pointerEvents="none" style={styles.bottomRow}>
+          {showTimecode ? (
+            <View style={styles.smallPill}>
+              <Text numberOfLines={1} style={[styles.smallPillText, styles.mono]}>
+                {timecode}
+              </Text>
+            </View>
+          ) : null}
           {note ? (
             <View style={styles.smallPill}>
               <Text numberOfLines={1} style={styles.smallPillText}>
@@ -213,9 +331,20 @@ function TileBody({ tile, rect, look, fill, selected, large, onPress, onLongPres
   );
 }
 
+/** Camera audio through the meter ballistics, its own 20 Hz tick (only the meter re-renders). */
+function TileAudioMeter({ height }: { height: number }) {
+  const audio = useCamera((s) => s.audio);
+  const levels = useAudioBallistics(audio);
+  return <AudioMeter left={levels.left} right={levels.right} orientation="Vertical" showDB={false} width={26} height={height} />;
+}
+
 function createStyles(colors: ThemeColors) {
   return {
     tile: { backgroundColor: colors.preview, borderRadius: 12, overflow: 'hidden' as const },
+    lifted: { zIndex: 10, elevation: 12 },
+    letter: { fontFamily: fonts.bold, fontSize: 12, color: onVideo.inkMuted },
+    mono: { fontVariant: ['tabular-nums' as const] },
+    meter: { position: 'absolute' as const, left: 8 },
     fill: { position: 'absolute' as const, left: 0, top: 0, right: 0, bottom: 0 },
     center: { alignItems: 'center' as const, justifyContent: 'center' as const },
     empty: {
@@ -228,6 +357,7 @@ function createStyles(colors: ThemeColors) {
     emptyCaption: { fontFamily: fonts.medium, fontSize: 12, color: onVideo.inkMuted },
     topRow: { position: 'absolute' as const, left: 8, top: 8, right: 96, flexDirection: 'row' as const },
     topRowSmall: { right: 128 },
+    topRowBare: { right: 8 },
     topRowCompact: { left: 5, top: 5, right: 5 },
     namePill: {
       flexDirection: 'row' as const,

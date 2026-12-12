@@ -64,6 +64,9 @@ export interface AdmissionRequest {
 }
 
 /** The app's tested limits (`qualifiedEntries` is a product limit, never an engine constant). */
+/** A stage's camera count in words, one to eight (digits past that). */
+export const countWord = (n: number) => ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'][n - 1] ?? String(n);
+
 export interface AdmissionBudget {
   entries: number | null;
   decoders?: number | null;
@@ -115,7 +118,7 @@ export function admissionText(reasons: AdmissionReason[]): string {
     case 'refused':
       return r.kind === 'refused' && r.reason === 'already-member' ? 'This camera is already in Multiview.' : 'Multiview preview is not available for this camera model yet.';
     case 'over-limit':
-      return `Multiview shows up to ${r.limit === 4 ? 'four' : r.limit} cameras.`;
+      return `Multiview shows up to ${countWord(r.limit)} cameras.`;
     case 'network-conflict':
       return 'This camera needs a different Wi-Fi than the cameras on the stage.';
     case 'decoders':

@@ -108,6 +108,12 @@ export interface CameraController {
     directional?: 'off' | 'front' | 'rear' | 'surround';
     vocalBoost?: boolean;
   }): Promise<void>;
+  /**
+   * Optional (additive, wave 2). Writes the timecode run mode, then the origin (the Multiview
+   * timecode jam, `src/core/multicam/timecodeJam.ts`). Absent where the camera's integration has no
+   * timecode write: every DJI body today (their `timecode_info` is read-only). The demo simulates it.
+   */
+  setTimecode?(change: { mode: 'recRun' | 'freeRun'; origin: { hours: number; minutes: number; seconds: number; frames: number } }): Promise<void>;
 }
 
 /** On-camera media (clips and stills). */

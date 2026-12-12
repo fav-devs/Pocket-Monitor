@@ -6,7 +6,12 @@
  * (presentation) and `MultiviewCoordinator.restoreStage` (a saved stage supplies presentation and
  * cleanup obligations; it never reconnects cameras by itself).
  */
-export type StageLayout = 'grid' | 'center';
+/**
+ * The stage's layout: 'grid' (2 × 2) and 'center' (Center stage) since wave 1; Side by side, 3 × 2
+ * and 4 × 2 since wave 2 (OpenCine `de3c4ba3`). See `stageLayout.ts`.
+ */
+export type StageLayout = 'grid' | 'center' | 'side' | 'grid3x2' | 'grid4x2';
+const LAYOUTS: StageLayout[] = ['grid', 'center', 'side', 'grid3x2', 'grid4x2'];
 
 export interface JournalCamera {
   slot: number;
@@ -33,9 +38,17 @@ export interface JournalStage {
   cameras: JournalCamera[];
   /** Cameras moved onto the shared network that still have to return to their own Wi-Fi. */
   pendingReset: JournalCamera[];
+  /**
+   * The cameras of the last stage that had any, kept for Reconnect last cameras while this stage's
+   * own `cameras` are empty. Never reconnected without the operator (OpenCine `3c0c1c2a`).
+   */
+  remembered?: JournalCamera[];
 }
 
+/** Slots on a phone stage: the tested four cameras (`AdmissionBudget.entries`). */
 export const MULTIVIEW_TILE_COUNT = 4;
+/** The most slots any stage has (the demo stage); stored values are checked against it. */
+export const MULTIVIEW_MAX_SLOTS = 8;
 
 /** The stage when it is safe to restore with `tileCount` tiles, else null. */
 export function validateStage(stage: unknown, tileCount = MULTIVIEW_TILE_COUNT): JournalStage | null {
@@ -44,7 +57,7 @@ export function validateStage(stage: unknown, tileCount = MULTIVIEW_TILE_COUNT):
   const cameras = Array.isArray(s.cameras) ? s.cameras : null;
   const cleanup = Array.isArray(s.pendingReset) ? s.pendingReset : [];
   if (s.version !== 1 || !cameras || typeof s.ssid !== 'string') return null;
-  if (s.layout !== 'grid' && s.layout !== 'center') return null;
+  if (!LAYOUTS.includes(s.layout as StageLayout)) return null;
   const focused = s.focusedIndex;
   if (typeof focused !== 'number' || !Number.isInteger(focused) || focused < 0 || focused >= tileCount) return null;
   if (cameras.length > tileCount) return null;
@@ -53,7 +66,23 @@ export function validateStage(stage: unknown, tileCount = MULTIVIEW_TILE_COUNT):
   if (new Set(cameras.map((c) => c.slot)).size !== cameras.length) return null;
   if (new Set(cameras.map((c) => c.id)).size !== cameras.length) return null;
   if (!cleanup.every(validCamera) || new Set(cleanup.map((c) => c.id)).size !== cleanup.length) return null;
-  return { version: 1, ssid: s.ssid, hotspot: !!s.hotspot, layout: s.layout, focusedIndex: focused, fill: !!s.fill, cameras, pendingReset: cleanup };
+  const out: JournalStage = { version: 1, ssid: s.ssid, hotspot: !!s.hotspot, layout: s.layout as StageLayout, focusedIndex: focused, fill: !!s.fill, cameras, pendingReset: cleanup };
+  // Remembered cameras that do not fit are dropped, never the stage.
+  if (Array.isArray(s.remembered)) out.remembered = fittingCameras(s.remembered, tileCount);
+  return out;
+}
+
+/** `cameras` that a stage of `tileCount` tiles can hold: named, in range, one per slot and id. */
+export function fittingCameras(cameras: JournalCamera[], tileCount: number): JournalCamera[] {
+  const slots = new Set<number>();
+  const ids = new Set<string>();
+  return cameras.filter((c) => {
+    if (!c || typeof c.id !== 'string' || !c.id || typeof c.name !== 'string' || !c.name) return false;
+    if (!Number.isInteger(c.slot) || c.slot < 0 || c.slot >= tileCount || slots.has(c.slot) || ids.has(c.id)) return false;
+    slots.add(c.slot);
+    ids.add(c.id);
+    return true;
+  });
 }
 
 /** `pending` with each of `cameras` replacing the entry of the same id, or appended when new. */
@@ -85,6 +114,8 @@ export const MultiviewCopy = {
   pairingDeferred: 'Camera is not ready to pair again. Please try again.',
   closeAnyway: 'Close anyway',
   full: 'Multiview shows up to four cameras.',
+  reconnectLast: 'Reconnect last cameras',
+  lastCamerasFound: (n: number) => (n === 1 ? '1 camera found' : `${n} cameras found`),
   notFound:
     'Could not find this camera on the shared Wi-Fi. Check that both devices use the same network and that client isolation is off, then tap Reconnect.',
   checkNetwork: 'Check the network name and password.',

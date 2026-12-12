@@ -1,5 +1,6 @@
 import { MotionLoops } from '@/core/gimbal/loop';
 import { WorldLevelTargets } from '@/core/gimbal/worldLevel';
+import { timecodeRate } from '@/core/multicam/timecodeJam';
 import { initialCameraState, modelDisplayName } from '../defaults';
 import type {
   CameraController,
@@ -84,6 +85,23 @@ export class DemoCameraSession implements CameraSession {
   /** When the current take began: a DJI file is named (and dated) after its start. */
   private recordStartedAt = 0;
   private t = 0;
+  /**
+   * A simulated timecode jam: the origin in frames at `rate`, when it was written, and (Rec Run)
+   * the frames counted in earlier takes. Null until a jam writes one.
+   */
+  private jam: { mode: 'recRun' | 'freeRun'; originFrames: number; rate: number; at: number; counted: number; takeAt: number | null } | null = null;
+
+  /** The running timecode the jam left, or null without one. */
+  private jamTimecode(now = Date.now()): string | null {
+    const j = this.jam;
+    if (!j) return null;
+    const running = j.mode === 'freeRun' ? now - j.at : j.counted + (j.takeAt != null ? now - j.takeAt : 0);
+    const frames = j.originFrames + Math.floor((running / 1000) * j.rate);
+    const day = 86_400 * j.rate;
+    const f = ((frames % day) + day) % day;
+    const whole = Math.floor(f / j.rate);
+    return [Math.floor(whole / 3600), Math.floor(whole / 60) % 60, whole % 60, f % j.rate].map((n) => String(n).padStart(2, '0')).join(':');
+  }
 
   /** The test scene this camera shows once live (additive; Multiview gives each demo camera its own). */
   private readonly scene: DemoVideoScene;
@@ -193,8 +211,10 @@ export class DemoCameraSession implements CameraSession {
           const talk = 0.5 + 0.5 * Math.sin(t * 2.1) * Math.sin(t * 0.7);
           const l = -38 + talk * 26 + Math.random() * 4;
           const r = l - 1.5 + Math.random() * 3;
+          const jammed = this.jamTimecode();
           return {
             ...s,
+            ...(jammed && jammed !== s.recording.timecode ? { recording: { ...s.recording, timecode: jammed } } : {}),
             gimbal: { ...g, yaw, pitch, roll: Math.sin(t * 0.4) * 0.6 },
             zoom: { ...s.zoom, factor: zoomFactor },
             level: demoLevel(pitch, t),
@@ -220,7 +240,7 @@ export class DemoCameraSession implements CameraSession {
           const elapsed = s.recording.elapsedSec + 1;
           return {
             ...s,
-            recording: { ...s.recording, elapsedSec: elapsed, remainingSec: Math.max(0, s.recording.remainingSec - 1), timecode: tc(elapsed) },
+            recording: { ...s.recording, elapsedSec: elapsed, remainingSec: Math.max(0, s.recording.remainingSec - 1), timecode: this.jamTimecode() ?? tc(elapsed) },
             power: { ...s.power, storageFreeMb: Math.max(0, s.power.storageFreeMb - 12) },
           };
         });
@@ -253,12 +273,17 @@ export class DemoCameraSession implements CameraSession {
       }
       await this.delay();
       this.recordStartedAt = Date.now();
-      this.set((s) => ({ ...s, recording: { ...s.recording, countdown: null, recording: true, elapsedSec: 0, timecode: tc(0) } }));
+      if (this.jam) this.jam.takeAt = this.recordStartedAt;
+      this.set((s) => ({ ...s, recording: { ...s.recording, countdown: null, recording: true, elapsedSec: 0, timecode: this.jamTimecode() ?? tc(0) } }));
       this.emit({ type: 'recording-started' });
     },
     stopRecording: async () => {
       await this.delay();
       const elapsed = this.state.recording.elapsedSec;
+      if (this.jam?.takeAt != null) {
+        this.jam.counted += Date.now() - this.jam.takeAt;
+        this.jam.takeAt = null;
+      }
       this.set((s) => ({ ...s, recording: { ...s.recording, recording: false } }));
       const id = `demo-clip-${Date.now()}`;
       const look = demoLookFor({ id, kind: 'video' });
@@ -371,6 +396,17 @@ export class DemoCameraSession implements CameraSession {
     setAudio: async (change) => {
       await this.delay();
       this.set((s) => ({ ...s, audio: { ...s.audio, ...change } }));
+    },
+    // Simulated timecode jam: each write lands after a short, uneven delay (as a real write would),
+    // so the cameras' counts start a frame or two apart. A camera refuses it during a take.
+    setTimecode: async ({ mode, origin }) => {
+      if (this.state.recording.recording) throw new Error('The camera refuses timecode during a take.');
+      await this.delay(30 + Math.round(Math.random() * 60));
+      const rate = timecodeRate(this.state.format.fps) ?? 30;
+      const originFrames = (origin.hours * 3600 + origin.minutes * 60 + origin.seconds) * rate + Math.min(origin.frames, rate - 1);
+      this.jam = { mode, originFrames, rate, at: Date.now(), counted: 0, takeAt: null };
+      const label = this.jamTimecode();
+      this.set((s) => ({ ...s, recording: { ...s.recording, timecode: label ?? s.recording.timecode } }));
     },
   };
 

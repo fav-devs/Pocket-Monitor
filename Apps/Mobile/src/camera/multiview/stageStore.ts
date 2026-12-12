@@ -7,6 +7,9 @@ import type { MultiviewCamera, MultiviewNetwork, TileLook } from './types';
 
 interface StageStore extends StageValues {
   setLayout(layout: StageLayout): void;
+  chooseLayout(layout: StageLayout, cameras: (MultiviewCamera | null)[]): void;
+  move(slot: number, position: number, slots: number): void;
+  setLookAll(cameraIds: string[], patch: Partial<TileLook>): void;
   toggleLayout(): void;
   select(slot: number): void;
   focus(slot: number): void;
@@ -31,6 +34,9 @@ export const useMultiviewStage = create<StageStore>()(
       return {
         ...initialStage(),
         setLayout: apply(StageReducers.setLayout),
+        chooseLayout: apply(StageReducers.chooseLayout),
+        move: apply(StageReducers.move),
+        setLookAll: apply(StageReducers.setLookAll),
         toggleLayout: apply(StageReducers.toggleLayout),
         select: apply(StageReducers.select),
         focus: apply(StageReducers.focus),
@@ -52,6 +58,8 @@ export const useMultiviewStage = create<StageStore>()(
         cameras: s.cameras,
         pendingReset: s.pendingReset,
         looks: s.looks,
+        order: s.order,
+        remembered: s.remembered,
       }),
       merge: (persisted, current) => ({ ...current, ...fromStored(persisted) }),
     },

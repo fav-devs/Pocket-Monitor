@@ -452,11 +452,18 @@ export class NativeCameraSession implements CameraSession {
       emitTimer = null;
       if (!stopped) onFound(sortedCameras(found.values(), this.savedIds()));
     };
+    // An unchanged camera is reported again at most every 2 s, so a list can tell a camera still
+    // advertising from one that went quiet (`lastSeen`; Multiview ages sightings out).
+    let lastEmit = 0;
     const sub = ble.addListener('onAdvert', (advert) => {
       const s = sightingOf(advert, this.now());
       if (!s) return;
       mergeSighting(this.sightings, s);
-      if (mergeSighting(found, s) && !emitTimer) emitTimer = this.clock.setTimeout(emit, 300);
+      const changed = mergeSighting(found, s);
+      if ((changed || this.now() - lastEmit >= 2000) && !emitTimer) {
+        lastEmit = this.now();
+        emitTimer = this.clock.setTimeout(emit, 300);
+      }
     });
     this.scanUsers += 1;
     void (async () => {

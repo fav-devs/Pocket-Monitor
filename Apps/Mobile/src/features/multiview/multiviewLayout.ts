@@ -1,9 +1,12 @@
 /**
- * Multiview stage geometry after OpenCine `MonitorPresentation/MultiviewPresentationLayout`:
- * four persistent slots in a grid (four rows on a portrait phone, 2 × 2 elsewhere) or Center
- * stage (the selected camera large, the others in a strip). Layout changes move the existing
- * pictures; they never create another camera or decoder. The system rail (record ring, round
- * rail buttons) follows this app's live monitor (`fieldMonitorLayout`). Pure geometry, tested.
+ * Multiview stage geometry after OpenCine `MonitorPresentation/MultiviewPresentationLayout`
+ * (`de3c4ba3`): persistent slots (four on a phone stage, more where the budget allows) in Center
+ * stage (the selected camera large, the others in a strip), Side by side (two 16:9 feeds), 2 × 2
+ * (four rows on a portrait phone), 3 × 2 or 4 × 2 (turned in portrait; 4 × 2 adds rows past
+ * eight). The operator's drag order puts each slot at its position; a slot past the layout's
+ * capacity gets an empty rect. Layout changes move the existing pictures; they never create
+ * another camera or decoder. The system rail (record ring, round rail buttons) follows this
+ * app's live monitor (`fieldMonitorLayout`). Pure geometry, tested.
  */
 import {
   CLUSTER_GAP,
@@ -22,8 +25,9 @@ import {
   type Rect,
   type SafeArea,
 } from '@/features/live/layout/fieldMonitorLayout';
+import { layoutCapacity, layoutCells, positions, type StageLayout } from '@/core/multicam';
 
-export type Arrangement = 'grid' | 'center';
+export type Arrangement = StageLayout;
 
 export interface MultiviewLayoutInput {
   width: number;
@@ -33,6 +37,15 @@ export interface MultiviewLayoutInput {
   selected: number;
   /** Capture readouts the selected camera shows (Center stage). */
   valueCount?: number;
+  /** The stage's slots (default four); `tiles` has one rect per slot. */
+  slots?: number;
+  /** The slot at each position (the operator's drag order); empty or invalid is slot order. */
+  order?: number[];
+  /**
+   * Which slots hold a camera. When given, Center stage's strip shows those and the first empty
+   * slot (to add one), not every empty slot; the rest get empty rects.
+   */
+  occupied?: boolean[];
 }
 
 export interface MultiviewLayout {
@@ -53,6 +66,8 @@ export interface MultiviewLayout {
   fitButton: Rect;
   cameraButton: Rect;
   addButton: Rect;
+  /** The timecode jam (TC) button. */
+  tcButton: Rect;
   /** Center stage: the selected camera's capture readouts and gimbal cluster. Empty in grid. */
   values: Rect;
   valuesPerRow: number;
@@ -63,28 +78,48 @@ export interface MultiviewLayout {
   safeArea: SafeArea;
 }
 
-const SLOTS = 4;
 /** A tall window keeps the docked tray to about half its height; a phone gives it the column. */
 const dockBottom = (stage: Rect, h: number) => Math.min(maxY(stage), stage.y + Math.max(420, h * 0.55));
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const empty = () => rect();
 
-/** Fit `count` tiles of 16:9 into a `cols` × `rows` grid inside `area`, centred. */
-function gridTiles(area: Rect, cols: number, rows: number, gap: number): Rect[] {
+/**
+ * `slots.length` cells of a `cols` × `rows` grid inside `area`, centred, the slot at position i
+ * in cell i. Cells keep 16:9 except a single portrait column, which is wider on purpose.
+ */
+function gridTiles(area: Rect, cols: number, rows: number, gap: number, shown: number[], total: number): Rect[] {
   let tileW = (area.width - gap * (cols - 1)) / cols;
   let tileH = (area.height - gap * (rows - 1)) / rows;
-  // Phone portrait rows are wider than 16:9 on purpose (four rows); elsewhere keep 16:9.
   if (cols > 1 || rows === 1) {
     if (tileW / tileH > 16 / 9) tileW = tileH * (16 / 9);
     else tileH = tileW * (9 / 16);
   } else {
     tileH = Math.min(tileH, tileW * (9 / 16));
   }
+  tileW = Math.max(1, tileW);
+  tileH = Math.max(1, tileH);
+  const usedRows = Math.max(1, Math.min(rows, Math.ceil(shown.length / cols)));
   const totalW = tileW * cols + gap * (cols - 1);
-  const totalH = tileH * rows + gap * (rows - 1);
+  const totalH = tileH * usedRows + gap * (usedRows - 1);
   const x0 = area.x + (area.width - totalW) / 2;
   const y0 = area.y + Math.max(0, (area.height - totalH) / 2);
-  return Array.from({ length: SLOTS }, (_, i) => rect(x0 + (i % cols) * (tileW + gap), y0 + Math.floor(i / cols) * (tileH + gap), tileW, tileH));
+  const out = Array.from({ length: total }, () => empty());
+  shown.forEach((slot, i) => (out[slot] = rect(x0 + (i % cols) * (tileW + gap), y0 + Math.floor(i / cols) * (tileH + gap), tileW, tileH)));
+  return out;
+}
+
+/** `count` 16:9 thumbnails in the strip `area`, in as many columns as makes them largest. */
+function stripCells(area: Rect, count: number, gap: number, maxThumbW = Infinity): Rect[] {
+  if (count <= 0) return [];
+  let best = { w: 0, cols: 1 };
+  for (let cols = 1; cols <= Math.min(4, count); cols++) {
+    const rows = Math.ceil(count / cols);
+    const w = Math.min((area.width - gap * (cols - 1)) / cols, ((area.height - gap * (rows - 1)) / rows) * (16 / 9), maxThumbW);
+    if (w > best.w + 0.5) best = { w, cols };
+  }
+  const w = Math.max(1, best.w);
+  const h = w * (9 / 16);
+  return Array.from({ length: count }, (_, i) => rect(area.x + (i % best.cols) * (w + gap), area.y + Math.floor(i / best.cols) * (h + gap), w, h));
 }
 
 export function computeMultiviewLayout(input: MultiviewLayoutInput): MultiviewLayout {
@@ -93,8 +128,14 @@ export function computeMultiviewLayout(input: MultiviewLayoutInput): MultiviewLa
   const h = Math.max(1, Number.isFinite(input.height) ? input.height : 1);
   const portrait = h > w;
   const tablet = Math.min(w, h) >= 600;
-  const selected = clamp(Math.round(input.selected || 0), 0, SLOTS - 1);
-  const center = input.arrangement === 'center';
+  const slots = Math.max(1, Math.floor(input.slots ?? 4));
+  const order = positions(input.order, slots);
+  const arrangement: StageLayout = input.arrangement;
+  const selected = clamp(Math.round(input.selected || 0), 0, slots - 1);
+  const center = arrangement === 'center';
+  const shown = order.slice(0, layoutCapacity(arrangement, slots));
+  const firstEmpty = input.occupied ? order.find((s) => s !== selected && !input.occupied![s]) : undefined;
+  const others = order.filter((s) => s !== selected && (!input.occupied || input.occupied[s] || s === firstEmpty));
   const gap = tablet ? 12 : 8;
   const edge = tablet ? 20 : portrait ? 16 : 12;
   const lead = safeArea.leading + edge;
@@ -103,7 +144,7 @@ export function computeMultiviewLayout(input: MultiviewLayoutInput): MultiviewLa
 
   let tiles: Rect[];
   let stage: Rect;
-  let exit: Rect, network: Rect, record: Rect, layoutButton: Rect, fitButton: Rect, cameraButton: Rect, addButton: Rect;
+  let exit: Rect, network: Rect, record: Rect, layoutButton: Rect, fitButton: Rect, cameraButton: Rect, addButton: Rect, tcButton: Rect;
   let values = empty();
   let valuesPerRow = 1;
   let zoom = empty();
@@ -114,6 +155,7 @@ export function computeMultiviewLayout(input: MultiviewLayoutInput): MultiviewLa
   if (portrait) {
     const top = Math.max(12, safeArea.top);
     exit = rect(lead - 6, top, RAIL_W, RAIL_H);
+    tcButton = rect(trail + 6 - RAIL_W, top, RAIL_W, RAIL_H);
     network = rect(lead + RAIL_W, top + 4, trail - lead - RAIL_W * 2, 32);
     // Bottom rail (live monitor): layout · fit · record · camera · add.
     const systemH = rec + 16;
@@ -130,7 +172,9 @@ export function computeMultiviewLayout(input: MultiviewLayoutInput): MultiviewLa
     const stageTop = top + RAIL_H + 6;
     stage = rect(lead, stageTop, trail - lead, Math.max(1, systemY - 8 - stageTop));
     if (!center) {
-      tiles = tablet ? gridTiles(stage, 2, 2, gap) : gridTiles(stage, 1, 4, gap);
+      // A tablet keeps 2 × 2 upright; a phone turns every grid (one column of four for 2 × 2).
+      const cells = arrangement === 'grid' && tablet ? { columns: 2, rows: 2 } : layoutCells(arrangement, slots, true)!;
+      tiles = gridTiles(stage, cells.columns, cells.rows, gap, shown, slots);
       sheet = { dock: null, topInset: h * 0.5 };
     } else {
       const strip = readoutRows(input.valueCount, stage.width);
@@ -148,13 +192,11 @@ export function computeMultiviewLayout(input: MultiviewLayoutInput): MultiviewLa
       const stripTop = maxY(main) + gap + 4;
       const stripBottom = values.y - 12;
       const stripW = Math.max(1, gimbal.x - 12 - lead);
-      const thumbH = Math.max(1, Math.min((stripBottom - stripTop - 2 * gap) / 3, stripW * (9 / 16)));
-      const thumbW = thumbH * (16 / 9);
-      tiles = Array.from({ length: SLOTS }, () => empty());
+      // The other cameras in position order, in a leading column (more columns past three).
+      const cells = stripCells(rect(lead, stripTop, stripW, Math.max(1, stripBottom - stripTop)), others.length, gap);
+      tiles = Array.from({ length: slots }, () => empty());
       tiles[selected] = main;
-      [0, 1, 2, 3]
-        .filter((i) => i !== selected)
-        .forEach((slot, k) => (tiles[slot] = rect(lead, stripTop + k * (thumbH + gap), thumbW, thumbH)));
+      others.forEach((slot, k) => (tiles[slot] = cells[k]));
       sheet = { dock: null, topInset: clamp(maxY(main) + 10, h * 0.3, h * 0.68) };
     }
   } else {
@@ -172,11 +214,13 @@ export function computeMultiviewLayout(input: MultiviewLayoutInput): MultiviewLa
     // Leading column: exit, and the network under it.
     exit = rect(lead - 6, top, RAIL_W, RAIL_H);
     network = rect(lead - 6, maxY(exit) + 8, RAIL_W, RAIL_H);
+    tcButton = rect(lead - 6, maxY(network) + 8, RAIL_W, RAIL_H);
     const stageLeft = lead - 6 + RAIL_W + (tablet ? 16 : 10);
     const stageRight = colX - (tablet ? 20 : 14);
     stage = rect(stageLeft, top, Math.max(1, stageRight - stageLeft), Math.max(1, bottom - top));
     if (!center) {
-      tiles = gridTiles(stage, 2, 2, gap);
+      const cells = layoutCells(arrangement, slots, false)!;
+      tiles = gridTiles(stage, cells.columns, cells.rows, gap, shown, slots);
       sheet = { dock: { left: stage.x, width: clamp(w * 0.42, 300, 400), top: stage.y, bottom: dockBottom(stage, h) }, topInset: 0 };
     } else {
       const valuesH = READOUT_PAD * 2 + READOUT_TILE_H;
@@ -189,15 +233,15 @@ export function computeMultiviewLayout(input: MultiviewLayoutInput): MultiviewLa
       const main = rect(stage.x, y0, mainW, mainH);
       values = rect(stage.x, maxY(main) + gap, mainW, valuesH);
       const thumbX = maxX(main) + gap;
-      const thumbW = Math.max(1, stage.x + stage.width - thumbX);
-      const thumbH = thumbW * (9 / 16);
+      const stripW = Math.max(1, stage.x + stage.width - thumbX);
       const stripGap = tablet ? 14 : gap;
-      tiles = Array.from({ length: SLOTS }, () => empty());
+      // The other cameras in position order down the trailing strip (more columns past three).
+      const cells = stripCells(rect(thumbX, y0, stripW, Math.max(1, maxY(stage) - y0)), others.length, stripGap);
+      tiles = Array.from({ length: slots }, () => empty());
       tiles[selected] = main;
-      [0, 1, 2, 3]
-        .filter((i) => i !== selected)
-        .forEach((slot, k) => (tiles[slot] = rect(thumbX, y0 + k * (thumbH + stripGap), thumbW, thumbH)));
-      const stripBottom = y0 + 3 * thumbH + 2 * stripGap;
+      others.forEach((slot, k) => (tiles[slot] = cells[k]));
+      const stripBottom = cells.length ? Math.max(...cells.map(maxY)) : y0;
+      const thumbW = cells[0]?.width ?? stripW;
       const stickSide = Math.min(STICK_SIDE, thumbW);
       const stickRoom = maxY(stage) - stripBottom - gap;
       if (stickRoom >= stickSide) stick = rect(maxX(stage) - stickSide, maxY(stage) - stickSide, stickSide, stickSide);
@@ -211,7 +255,7 @@ export function computeMultiviewLayout(input: MultiviewLayoutInput): MultiviewLa
     viewport: rect(0, 0, w, h),
     portrait,
     tablet,
-    arrangement: center ? 'center' : 'grid',
+    arrangement,
     tiles,
     main: center ? selected : null,
     stage,
@@ -222,6 +266,7 @@ export function computeMultiviewLayout(input: MultiviewLayoutInput): MultiviewLa
     fitButton,
     cameraButton,
     addButton,
+    tcButton,
     values,
     valuesPerRow,
     zoom,

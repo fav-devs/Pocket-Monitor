@@ -3,10 +3,13 @@ import {
   ArrowExpand01Icon,
   ArrowLeft01Icon,
   ArrowShrink02Icon,
+  Clock01Icon,
   DashboardSquare01Icon,
   GridViewIcon,
   HotspotIcon,
+  LayoutGridIcon,
   LayoutLeftIcon,
+  LayoutTwoColumnIcon,
   Settings02Icon,
   Wifi01Icon,
 } from '@hugeicons/core-free-icons';
@@ -30,7 +33,7 @@ import {
   returnCameraToOwnWifi,
   saveNetworkPassword,
 } from '@/camera/multiview/nativeFactory';
-import { cameraFromJournal, lookFor } from '@/camera/multiview/stage';
+import { cameraFromJournal, lookFor, lookSwitch } from '@/camera/multiview/stage';
 import { useMultiviewStage } from '@/camera/multiview/stageStore';
 import type { MultiviewCamera, MultiviewNetwork } from '@/camera/multiview/types';
 import { createWatcherSession, relayTransport } from '@/camera/watcher/createWatcherSession';
@@ -38,7 +41,21 @@ import type { RelayHostAdvert } from '@/camera/watcher/transport';
 import { Icon } from '@/components/icon';
 import { Spinner } from '@/components/spinner';
 import { Squircle } from '@/components/squircle';
-import { fonts, type ThemeColors, useTheme, useThemedStyles } from '@/constants/theme';
+import { fonts, type ThemeColors, useThemedStyles } from '@/constants/theme';
+import {
+  SightingBook,
+  STAGE_LAYOUT_CAPTION,
+  STAGE_LAYOUT_TITLE,
+  countWord,
+  planReconnectLast,
+  positionOf,
+  positions,
+  rememberedCameras,
+  tileLetter,
+  type JournalCamera,
+  type StageLayout,
+} from '@/core/multicam';
+import type { IconSvgElement } from '@hugeicons/react-native';
 import { captureTileCount } from '@/features/live/capture/CaptureControlBar';
 import { MonitorTransientNotice } from '@/features/live/chrome/MonitorTransientNotice';
 import { PillText, RailButton, Slot, VideoPill, onVideo, textShadow } from '@/features/live/chrome/primitives';
@@ -51,6 +68,7 @@ import { FocusedControls } from './FocusedControls';
 import { computeMultiviewLayout } from './multiviewLayout';
 import { AddCameraSheet, CameraSettingsSheet, ExitSheet, GroupStopSheet } from './MultiviewSheets';
 import { MultiviewTile } from './MultiviewTile';
+import { LayoutSheet, TimecodeJamSheet, type AllTilesKey } from './StageSheets';
 
 const IDLE = new Set(['idle', 'disconnected', 'failed']);
 
@@ -59,6 +77,20 @@ const IDLE = new Set(['idle', 'disconnected', 'failed']);
  * the desktop app the relay is Rust's and serves one picture, so the stage offers none there.
  */
 const FEEDS = !desktopCameraEnabled;
+
+/**
+ * The stage's slots. A phone keeps four (its decoder and radio budget); the web preview and the
+ * desktop app (demo cameras) have eight, so 3 × 2 and 4 × 2 are offered there.
+ */
+const SLOTS = Platform.OS === 'web' ? 8 : 4;
+
+const LAYOUT_ICON: Record<StageLayout, IconSvgElement> = {
+  center: LayoutLeftIcon,
+  side: LayoutTwoColumnIcon,
+  grid: GridViewIcon,
+  grid3x2: LayoutGridIcon,
+  grid4x2: LayoutGridIcon,
+};
 
 /** One coordinator for the screen's life; leaving closes every link (cameras keep recording). */
 function useCoordinator(native: boolean): MultiviewCoordinator {
@@ -87,6 +119,8 @@ function useCoordinator(native: boolean): MultiviewCoordinator {
           }
         : undefined,
       onMembersChanged: (cameras) => useMultiviewStage.getState().members(cameras),
+      budget: SLOTS > 4 ? { entries: SLOTS, decoders: SLOTS } : undefined,
+      slotOrder: () => useMultiviewStage.getState().order,
       log: __DEV__ ? (line) => console.log(`[multiview] ${line}`) : undefined,
     });
     ref.current = c;
@@ -148,12 +182,11 @@ function GroupRecordButton({ recording, busy, ready, onPress }: { recording: boo
 }
 
 /**
- * Multiview: up to four cameras on one screen. Each tile is its own camera session with its own
+ * Multiview: up to four cameras on one screen (eight in the web and desktop demo). Each tile is its own camera session with its own
  * look; tap a tile to see it large with that camera's live controls; the ring records on every
  * camera with a per-camera confirmation. On-video chrome after the live monitor.
  */
 export default function MultiviewScreen() {
-  const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
   const router = useRouter();
   const params = useLocalSearchParams<{ demo?: string }>();
@@ -184,11 +217,16 @@ export default function MultiviewScreen() {
   const [nearby, setNearby] = useState<DiscoveredCamera[]>([]);
   const [hosts, setHosts] = useState<RelayHostAdvert[]>([]);
   const [wifiName, setWifiName] = useState<string | null>(null);
+  const [layoutOpen, setLayoutOpen] = useState(false);
+  const [jamOpen, setJamOpen] = useState(false);
+  const sightings = useRef(new SightingBook<DiscoveredCamera>()).current;
 
-  const selected = stage.selected;
+  const slots = coordinator.slotCount;
+  const selected = Math.min(stage.selected, slots - 1);
   const selectedTile = snap.tiles[selected];
   const focusedSession = stage.layout === 'center' ? selectedTile?.session : null;
   const valueCount = focusedSession ? captureTileCount(focusedSession.getState()) : 7;
+  const occupiedKey = snap.tiles.map((t) => (t.camera ? '1' : '0')).join('');
   const layout = useMemo(
     () =>
       computeMultiviewLayout({
@@ -198,8 +236,11 @@ export default function MultiviewScreen() {
         arrangement: stage.layout,
         selected,
         valueCount,
+        slots,
+        order: stage.order,
+        occupied: occupiedKey.split('').map((c) => c === '1'),
       }),
-    [width, height, insets.top, insets.left, insets.bottom, insets.right, stage.layout, selected, valueCount],
+    [width, height, insets.top, insets.left, insets.bottom, insets.right, stage.layout, selected, valueCount, slots, stage.order, occupiedKey],
   );
 
   // A new focus starts with no capture sheet open on the previous camera.
@@ -252,7 +293,7 @@ export default function MultiviewScreen() {
   // Dev / web preview: `/multiview?demo=4` fills the stage with demo cameras.
   useEffect(() => {
     if (native || !params.demo) return;
-    const n = Math.min(4, Math.max(1, Number(params.demo) || 4));
+    const n = Math.min(slots, Math.max(1, Number(params.demo) || 4));
     DEMO_MULTIVIEW_CAMERAS.slice(0, n).forEach((c, i) => void coordinator.add(c, i));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -263,8 +304,18 @@ export default function MultiviewScreen() {
     if (!addOpen || !native) return;
     currentWifiName().then(setWifiName, () => {});
     if (appSession.kind !== 'native') return;
-    return appSession.startScan(setNearby);
-  }, [addOpen, native, appSession]);
+    // OpenCine `3c0c1c2a`: a camera not heard for 20 s leaves the list until it is heard again.
+    sightings.clear();
+    const stop = appSession.startScan((found) => {
+      sightings.update(found, Date.now());
+      setNearby(sightings.fresh(Date.now()));
+    });
+    const tick = setInterval(() => setNearby(sightings.fresh(Date.now())), 2000);
+    return () => {
+      stop();
+      clearInterval(tick);
+    };
+  }, [addOpen, native, appSession, sightings]);
   // Add sheet: other phones sharing a feed on this network.
   useEffect(() => {
     if (!addOpen || !FEEDS) return;
@@ -272,14 +323,14 @@ export default function MultiviewScreen() {
   }, [addOpen]);
 
   const onStage = snap.tiles.flatMap((t) => (t.camera ? [t.camera.id] : []));
-  const demoChoices = DEMO_MULTIVIEW_CAMERAS.filter((c) => !onStage.includes(c.id)).slice(0, 4 - snap.members);
+  const demoChoices = DEMO_MULTIVIEW_CAMERAS.filter((c) => !onStage.includes(c.id)).slice(0, slots - snap.members);
   const groups = useMemo(
     () => (stage.network ? addChoices(saved, nearby, stage.network, onStage, (c) => coordinator.admission(c)) : { onNetwork: [], toMove: [] }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [saved, nearby, stage.network, onStage.join(), coordinator],
   );
   const feeds = useMemo(
-    () => (FEEDS && snap.members < 4 ? feedChoices(hosts, onStage) : []),
+    () => (FEEDS && snap.members < slots ? feedChoices(hosts, onStage) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [hosts, onStage.join(), snap.members],
   );
@@ -298,9 +349,43 @@ export default function MultiviewScreen() {
   const onTilePress = (slot: number) => {
     const tile = snap.tiles[slot];
     if (!tile.camera) return setAddSlot(slot);
-    if (stage.layout === 'grid') stage.focus(slot);
+    if (stage.layout !== 'center') stage.focus(slot);
     else if (slot !== selected) stage.select(slot);
   };
+
+  // Drag to reorder: the tile dropped on another (or on an empty tile) trades places with it.
+  const shown = useMemo(() => positions(stage.order, slots).filter((s) => layout.tiles[s]?.width > 0), [stage.order, slots, layout.tiles]);
+  const onDrop = useCallback(
+    (slot: number, x: number, y: number) => {
+      const target = shown.find((s) => {
+        const r = layout.tiles[s];
+        return s !== slot && x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height;
+      });
+      if (target == null) return;
+      stage.move(slot, positionOf(stage.order, slots, target), slots);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [shown, layout.tiles, stage.order, slots],
+  );
+  const onStep = useCallback(
+    (slot: number, step: -1 | 1) => {
+      const at = shown.indexOf(slot);
+      const to = shown[at + step];
+      if (at < 0 || to == null) return;
+      stage.move(slot, positionOf(stage.order, slots, to), slots);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [shown, stage.order, slots],
+  );
+
+  // The all-tiles switches: one tool on every camera's own look.
+  const allTiles = {
+    lut: lookSwitch(stage, onStage, 'lut'),
+    guides: lookSwitch(stage, onStage, 'guides'),
+    falseColor: lookSwitch(stage, onStage, 'falseColor'),
+    meters: lookSwitch(stage, onStage, 'meters'),
+  };
+  const onAllTiles = (key: AllTilesKey, on: boolean) => stage.setLookAll(onStage, { [key]: on });
 
   const canRecord = coordinator.canRecordTogether();
   const onRecord = () => {
@@ -334,26 +419,46 @@ export default function MultiviewScreen() {
     setReturning(false);
     pushNotice(back.length === owed.length ? 'Cameras back on their own Wi-Fi' : `${owed.length - back.length} still on ${stage.network?.ssid ?? 'the shared network'}`, back.length === owed.length ? 'success' : 'warning');
   };
-  const lastStage = stage.cameras.filter((c) => (native ? !c.demoScene : !!c.demoScene));
-  const restoreLast = () => lastStage.forEach((j) => add(cameraFromJournal(j, stage.network), j.slot));
+  // Reconnect last cameras (OpenCine `3c0c1c2a`): each in its remembered slot when free, else the
+  // first free tile in the operator's order. The empty stage offers it while the network is set;
+  // the Add sheet offers the ones heard nearby again.
+  const ofThisKind = (c: JournalCamera) => (native ? !c.demoScene : !!c.demoScene);
+  const lastStage = rememberedCameras(stage.cameras, stage.remembered).filter(ofThisKind);
+  const reconnectPlan = (seen: (c: JournalCamera) => boolean) =>
+    planReconnectLast({
+      remembered: lastStage,
+      seen,
+      onStage: (id) => onStage.includes(id),
+      freeSlot: (slot) => slot < slots && !snap.tiles[slot]?.camera,
+      order: stage.order,
+      slots,
+    });
+  const restore = (plan: ReturnType<typeof reconnectPlan>) => plan.forEach((p) => add(cameraFromJournal(p.record, stage.network), p.slot));
+  const restoreLast = () => restore(reconnectPlan(() => true));
+  const nearbyIds = new Set(nearby.map((c) => c.id));
+  const foundAgain = reconnectPlan((c) => !native || nearbyIds.has(c.id));
 
   const settingsTile = settingsSlot != null ? snap.tiles[settingsSlot] : null;
   const network = stage.network;
   const networkCaption = native ? (network ? network.ssid : 'Network') : 'Demo';
-  const isFull = snap.members >= 4;
+  const isFull = snap.members >= slots;
   const notify = pushNotice;
 
   return (
     <View testID="multiview.screen" style={styles.root}>
       <StatusBar hidden={Platform.OS !== 'web'} style="light" />
 
-      {/* Tiles: four persistent slots; layout changes move them, never recreate a picture. */}
+      {/* Tiles: persistent slots; layout changes move them, never recreate a picture. */}
       {snap.members > 0
-        ? snap.tiles.map((tile) => (
+        ? snap.tiles.map((tile) =>
+            !layout.tiles[tile.slot]?.width ? null : (
             <MultiviewTile
               key={tile.slot}
               tile={tile}
               rect={layout.tiles[tile.slot]}
+              letter={tileLetter(positionOf(stage.order, slots, tile.slot))}
+              onDrop={onDrop}
+              onStep={onStep}
               look={lookFor(stage, tile.camera?.id)}
               fill={stage.fill}
               selected={tile.slot === selected}
@@ -363,7 +468,8 @@ export default function MultiviewScreen() {
               onOptions={() => tile.camera && setSettingsSlot(tile.slot)}
               onReconnect={() => void coordinator.reconnect(tile.slot)}
             />
-          ))
+            ),
+          )
         : null}
 
       {/* The selected camera's live controls (Center stage), driving that camera only. */}
@@ -380,10 +486,10 @@ export default function MultiviewScreen() {
             <Icon icon={DashboardSquare01Icon} size={26} color={onVideo.ink} />
           </Squircle>
           <Text style={styles.emptyTitle}>No cameras</Text>
-          <Text style={styles.emptyLine}>Up to four on one screen.</Text>
+          <Text style={styles.emptyLine}>{`Up to ${countWord(slots)} on one screen.`}</Text>
           <View style={styles.emptyActions}>
             {!native ? (
-              <VideoButton testID="multiview.empty.demo" title="Add demo cameras" primary onPress={() => DEMO_MULTIVIEW_CAMERAS.forEach((c, i) => add(c, i))} />
+              <VideoButton testID="multiview.empty.demo" title="Add demo cameras" primary onPress={() => DEMO_MULTIVIEW_CAMERAS.slice(0, 4).forEach((c, i) => add(c, i))} />
             ) : lastStage.length && network ? (
               <VideoButton title={`Reconnect last ${lastStage.length === 1 ? 'camera' : `${lastStage.length} cameras`}`} primary onPress={restoreLast} />
             ) : null}
@@ -405,8 +511,8 @@ export default function MultiviewScreen() {
             <Icon icon={network?.hotspot ? HotspotIcon : Wifi01Icon} size={14} color={onVideo.ink} />
             <PillText>{networkCaption}</PillText>
           </VideoPill>
-          <VideoPill label={`${snap.members} of 4 cameras`}>
-            <PillText mono>{`${snap.members}/4`}</PillText>
+          <VideoPill label={`${snap.members} of ${slots} cameras`}>
+            <PillText mono>{`${snap.members}/${slots}`}</PillText>
           </VideoPill>
         </View>
       ) : (
@@ -424,13 +530,17 @@ export default function MultiviewScreen() {
       <Slot rect={layout.layoutButton}>
         <RailButton
           testID="multiview.layout"
-          icon={stage.layout === 'grid' ? GridViewIcon : LayoutLeftIcon}
+          icon={LAYOUT_ICON[stage.layout]}
           label="Layout"
-          caption={stage.layout === 'grid' ? 'Grid' : 'Stage'}
-          accessibilityValue={{ text: stage.layout === 'grid' ? 'Grid' : 'Center stage' }}
-          onPress={stage.toggleLayout}
+          caption={STAGE_LAYOUT_CAPTION[stage.layout]}
+          accessibilityValue={{ text: STAGE_LAYOUT_TITLE[stage.layout] }}
+          onPress={() => setLayoutOpen(true)}
+          onLongPress={stage.toggleLayout}
           disabled={snap.members === 0}
         />
+      </Slot>
+      <Slot rect={layout.tcButton}>
+        <RailButton testID="multiview.timecode" icon={Clock01Icon} label="Timecode" caption="TC" onPress={() => setJamOpen(true)} disabled={snap.members === 0} />
       </Slot>
       <Slot rect={layout.fitButton}>
         <RailButton
@@ -487,7 +597,30 @@ export default function MultiviewScreen() {
           demoChoices.forEach((c) => add(c));
         }}
         onNetwork={useNetwork}
+        slots={slots}
+        reconnect={
+          foundAgain.length && (!native || network)
+            ? {
+                count: foundAgain.length,
+                onPress: () => {
+                  setAddSlot(undefined);
+                  restore(foundAgain);
+                },
+              }
+            : null
+        }
       />
+      <LayoutSheet
+        visible={layoutOpen}
+        onClose={() => setLayoutOpen(false)}
+        layout={stage.layout}
+        slots={slots}
+        members={snap.members}
+        onLayout={(l) => stage.chooseLayout(l, snap.tiles.map((t) => t.camera))}
+        allTiles={allTiles}
+        onAllTiles={onAllTiles}
+      />
+      <TimecodeJamSheet visible={jamOpen} onClose={() => setJamOpen(false)} tiles={snap.tiles} />
       <CameraSettingsSheet
         tile={settingsTile}
         session={settingsTile?.session ?? null}
