@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cardReadSpeedLabel, classifyMediaLink, MEDIA_LINK_CLASSES, MediaReadSpeedLog, mediaLinkLabel, transferRateLabel } from './linkSpeed';
+import { cardReadReadout, cardReadSpeedLabel, classifyMediaLink, MEDIA_LINK_CLASSES, MediaReadSpeedLog, mediaLinkLabel, transferRateLabel } from './linkSpeed';
 
 /** OpenCine `a6b02f38` `MediaLinkSpeedTests` (#464). */
 describe('media link speed', () => {
@@ -25,6 +25,7 @@ describe('media link speed', () => {
     expect(log.peak).toBe(61_000_000);
     expect(log.linkClass).toBe('usb2');
     expect(cardReadSpeedLabel(log.speed)).toBe('40 MB/s · USB 2 · peak 61 MB/s');
+    expect(cardReadReadout(log.speed)).toEqual({ value: '40 MB/s · USB 2', peak: '61 MB/s' });
   });
 
   it('ignores reads too small or short to measure the link', () => {

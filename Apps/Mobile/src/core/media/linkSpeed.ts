@@ -96,8 +96,14 @@ export class MediaReadSpeedLog {
 
 /** "40 MB/s · USB 2 · peak 61 MB/s", without the peak while the latest read is the peak. */
 export function cardReadSpeedLabel(s: CardReadSpeed | null | undefined): string | null {
+  const r = cardReadReadout(s);
+  if (!r) return null;
+  return r.peak ? `${r.value} · peak ${r.peak}` : r.value;
+}
+
+/** The same readout split for a settings row: "40 MB/s · USB 2" and the peak when it is higher. */
+export function cardReadReadout(s: CardReadSpeed | null | undefined): { value: string; peak: string | null } | null {
   if (!s) return null;
-  const parts = [transferRateLabel(s.latest), mediaLinkLabel(classifyMediaLink(s.latest, s.overUSB))];
-  if (s.peak > s.latest) parts.push(`peak ${transferRateLabel(s.peak)}`);
-  return parts.join(' · ');
+  const value = `${transferRateLabel(s.latest)} · ${mediaLinkLabel(classifyMediaLink(s.latest, s.overUSB))}`;
+  return { value, peak: s.peak > s.latest ? transferRateLabel(s.peak) : null };
 }

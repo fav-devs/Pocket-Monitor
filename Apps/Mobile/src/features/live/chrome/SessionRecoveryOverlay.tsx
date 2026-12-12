@@ -133,7 +133,8 @@ function createStyles(_colors: ThemeColors) {
       paddingHorizontal: spacing.lg,
       paddingVertical: spacing.lg,
       borderRadius: 28,
-      backgroundColor: 'rgba(16,16,16,0.82)',
+      // Near-opaque: live chrome under the card must not read through its copy.
+      backgroundColor: 'rgba(16,16,16,0.96)',
     },
     title: { marginTop: spacing.xs, fontFamily: fonts.semibold, fontSize: 20, color: onVideo.ink, textAlign: 'center' as const },
     detail: { fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, color: onVideo.inkMuted, textAlign: 'center' as const },

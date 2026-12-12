@@ -1,7 +1,7 @@
 import { Activity01Icon, Camera01Icon, HardDriveIcon, Link04Icon, SignalFull02Icon, Video01Icon, Wifi01Icon } from '@hugeicons/core-free-icons';
 import { useCamera } from '@/camera';
 import { modelDisplayName } from '@/camera/defaults';
-import { cardReadSpeedLabel } from '@/core/media/linkSpeed';
+import { cardReadReadout } from '@/core/media/linkSpeed';
 import { connectionPhaseLabel, linkHealthScore, pathLabel } from '@/features/pairing/presentation';
 import { useSavedCameras } from '@/state/savedCameras';
 import { SettingsRow } from '@/components/settings-ui';
@@ -34,7 +34,7 @@ export function ConnectionSection() {
   const saved = useSavedCameras((s) => s.cameras);
   const [linkStats, setLinkStats] = usePref('showLinkStats');
   const live = connection.phase === 'live';
-  const cardRead = cardReadSpeedLabel(connection.cardRead);
+  const cardRead = cardReadReadout(connection.cardRead);
   const score = linkHealthScore(connection);
   const caption =
     score === null
@@ -61,7 +61,9 @@ export function ConnectionSection() {
         {ssid ? <ValueRow icon={Wifi01Icon} title="Camera Wi-Fi" value={ssid} /> : null}
         {stream ? <ValueRow icon={Video01Icon} title="Live stream" value={stream} /> : null}
         {live ? <ValueRow icon={SignalFull02Icon} title="Signal" value={`${connection.signalBars} of 4`} last={!cardRead} /> : null}
-        {live && cardRead ? <ValueRow icon={HardDriveIcon} title="Card read speed" value={cardRead} last /> : null}
+        {live && cardRead ? (
+          <ValueRow icon={HardDriveIcon} title="Card read" subtitle={cardRead.peak ? `Peak ${cardRead.peak}` : undefined} value={cardRead.value} last />
+        ) : null}
       </Group>
       <Group label="Your cameras">
         {saved.length === 0 ? (
