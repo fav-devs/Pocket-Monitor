@@ -7,6 +7,7 @@ import type {
   ShootingMode,
   WhiteBalancePreset,
 } from '@/camera';
+import { remainingRecordLabel } from '@/core/media/recordingTime';
 
 /** Operator copy for camera values (MonitorCapturePresentation equivalents). */
 
@@ -128,11 +129,8 @@ export function storageForms(s: CameraState): string[] {
   const gb = p.storageFreeMb / 1000;
   const forms = [gb >= 100 ? `${Math.round(gb)} GB` : `${gb.toFixed(1)} GB`];
   const rem = s.recording.remainingSec;
-  if (rem >= 0) {
-    const h = Math.floor(rem / 3600);
-    const m = Math.floor((rem % 3600) / 60);
-    forms.push(h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m`);
-  }
+  const remaining = remainingRecordLabel(rem);
+  if (remaining) forms.push(remaining);
   if (p.storageTotalMb > 0) forms.push(`${Math.round((p.storageFreeMb / p.storageTotalMb) * 100)}% free`);
   return forms;
 }
