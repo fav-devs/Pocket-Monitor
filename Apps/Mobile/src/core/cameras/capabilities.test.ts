@@ -39,6 +39,8 @@ describe('control capabilities', () => {
     expect(zr.iris).toBe('offered');
     expect(zr.gimbal).toBe('unsupported');
     expect(zr.media).toBe('unknown');
+    expect(zr.tapFocus).toBe('offered');
+    expect(zr.exposureCompensation).toBe('offered');
     expect(controlCapabilitiesFor('insta360-luna-ultra')).toEqual(upstreamCapabilities('luna', 'Luna Ultra'));
     expect(controlCapabilitiesFor('osmo-pocket-3')).toEqual(upstreamCapabilities('dji', 'Osmo Pocket 3'));
     expect(controlCapabilitiesFor('unknown')).toBeNull();

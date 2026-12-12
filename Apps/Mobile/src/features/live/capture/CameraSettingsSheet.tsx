@@ -15,6 +15,7 @@ import { haptics } from '../haptics';
 import { LayoutChips, LayoutRows, LayoutsPanel } from '../layout/LayoutsPanel';
 import { useLiveUi, type CameraTab } from '../liveUiStore';
 import { PanelBack, PanelHint, PanelRow, PanelSwitch, PanelTitle, RowValue, ValueButton } from '../panel/kit';
+import { BodyFocusDetail, BodyRows, BodySequencesDetail, BodyTimecodeDetail, type BodyDetail } from './BodySettings';
 import { AudioMeters, ManualFocusDrum, WbControls, useWrite } from './CaptureSheetHost';
 import { ShootSheet } from '@/features/markers/MetaSheets';
 import { useActiveShoot } from '@/state/clipMeta';
@@ -50,7 +51,7 @@ function ShootRow() {
 }
 
 /** Camera tab: Mimo's Video panel rows. */
-function CameraTabBody({ onWb }: { onWb: () => void }) {
+function CameraTabBody({ onWb, onBody }: { onWb: () => void; onBody: (d: BodyDetail) => void }) {
   const { control } = useCameraSession();
   const write = useWrite();
   const s = useCamera((st) => st);
@@ -80,7 +81,8 @@ function CameraTabBody({ onWb }: { onWb: () => void }) {
           onPress={() => write(control.setFocusMode(next(focusModes, s.focus.mode)))}
         />
       </PanelRow>
-      {s.focus.mode === 'mf' ? <ManualFocusDrum s={s} /> : null}
+      {s.focus.mode === 'mf' && s.capabilities.manualFocus ? <ManualFocusDrum s={s} /> : null}
+      <BodyRows onDetail={onBody} />
       <PanelRow testID="monitor.camera.wb" title="White balance" onPress={onWb}>
         <RowValue value={s.whiteBalance.preset === 'auto' ? 'Auto' : wbLabel(s.whiteBalance.preset, s.whiteBalance.kelvin)} />
       </PanelRow>
@@ -190,7 +192,7 @@ export function CameraSettingsSheet({
   const photo = useCamera((s) => isPhotoMode(s.format.shootingMode));
   const gimbal = useCamera((s) => s.capabilities.gimbal && s.gimbal.available);
   const s = useCamera((st) => st);
-  const [detail, setDetail] = useState<'wb' | 'layouts' | null>(null);
+  const [detail, setDetail] = useState<'wb' | 'layouts' | BodyDetail | null>(null);
   const tabs = CAMERA_TABS.filter((t) => t.id !== 'gimbal' || gimbal);
   const shown = tabs.some((t) => t.id === tab) ? tab : 'camera';
   const title = shown === 'camera' ? (photo ? 'Photo' : 'Video') : shown === 'gimbal' ? 'Gimbal' : 'General';
@@ -227,6 +229,15 @@ export function CameraSettingsSheet({
               <WbControls s={s} />
             </ScrollView>
           </>
+        ) : detail === 'focus' || detail === 'timecode' || detail === 'sequences' ? (
+          <>
+            <PanelTitle leading={<PanelBack label="Back to camera settings" onPress={() => setDetail(null)} />}>
+              {detail === 'focus' ? 'Focus tools' : detail === 'timecode' ? 'Timecode' : 'Stack & interval'}
+            </PanelTitle>
+            <ScrollView key={detail} contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+              {detail === 'focus' ? <BodyFocusDetail /> : detail === 'timecode' ? <BodyTimecodeDetail /> : <BodySequencesDetail />}
+            </ScrollView>
+          </>
         ) : detail === 'layouts' ? (
           <>
             <PanelTitle leading={<PanelBack label="Back to general" onPress={() => setDetail(null)} />}>Layouts</PanelTitle>
@@ -239,7 +250,7 @@ export function CameraSettingsSheet({
             <PanelTitle>{title}</PanelTitle>
             <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
               {shown === 'camera' ? (
-                <CameraTabBody onWb={() => setDetail('wb')} />
+                <CameraTabBody onWb={() => setDetail('wb')} onBody={setDetail} />
               ) : shown === 'gimbal' ? (
                 <LiveGimbalPanel notice={notice} />
               ) : (

@@ -379,6 +379,11 @@ export interface CameraState {
   audio: AudioState;
   level: LevelState;
   capabilities: CameraCapabilities;
+  /**
+   * Optional (additive, wave 2). Settings the body keeps beyond the shared set: movie AF, timecode,
+   * Picture Control, card slot, lens, focus pull and stacking (Nikon today; the demo ZR shows them).
+   */
+  body?: BodySettingsState;
 }
 
 /** Normalized point in picture space (0..1, origin top-left). */
@@ -397,4 +402,71 @@ export interface CameraNotice {
   id: string;
   message: string;
   tone: 'info' | 'warning' | 'error' | 'success';
+}
+
+/** Optional (additive, wave 2). One setting the body keeps: a picker of labels, or a readout. */
+export interface BodySetting {
+  /** Stable key, e.g. `af.speed`, `timecode.dropFrame`, `card.slot`. */
+  id: string;
+  group: 'focus' | 'timecode' | 'picture' | 'card' | 'zoom' | 'format';
+  label: string;
+  value: string | null;
+  /** The labels the operator can pick, in order; empty for a readout. */
+  options: string[];
+  /** Why it is greyed now ("The camera sets AF speed and tracking only between takes."). */
+  unavailable?: string | null;
+}
+
+/** Optional (additive, wave 2). Focus pull between AF points (PULL steps on a tap, SEQ holds each mark). */
+export interface BodyFocusPullState {
+  marks: { id: number; x: number; y: number; hold: number }[];
+  mode: 'pull' | 'sequence';
+  holds: number[];
+  newHold: number;
+  running: boolean;
+  activeIndex: number | null;
+  /** Why it cannot run now (MF, focus mode unread). */
+  unavailable: string | null;
+}
+
+/** Optional (additive, wave 2). App-driven focus stacking and the body's own focus shift. */
+export interface BodyFocusStackState {
+  frames: number;
+  step: number;
+  steps: number[];
+  direction: 'near' | 'infinity';
+  running: boolean;
+  /** "3/5" while running. */
+  progress: string | null;
+  blocked: string | null;
+}
+
+/** Optional (additive, wave 2). App-timed interval sequence (release, Bulb or Time, wait, repeat). */
+export interface BodyIntervalState {
+  shutter: 'camera' | 'bulb' | 'time';
+  shots: number;
+  gap: number;
+  open: number;
+  running: boolean;
+  status: string | null;
+  blocked: string | null;
+}
+
+export interface BodySettingsState {
+  settings: BodySetting[];
+  /** "24-120mm f/4 · 35mm", "No CPU lens". */
+  lens?: string | null;
+  /** Card time left while rolling, from the body. */
+  remainingRecordSec?: number | null;
+  /** Why the camera will not record now ("Not recording: The card is full."). */
+  recordBlock?: string | null;
+  /** Why the aperture is greyed ("The camera sets the aperture in this mode."). */
+  apertureOwned?: string | null;
+  /** Why EV is greyed ("No effect in this mode."). */
+  evUnavailable?: string | null;
+  /** The program the body runs (Mode tile / MODE chip), e.g. "M", "A", "U1 · A". */
+  program?: string | null;
+  focusPull?: BodyFocusPullState;
+  focusStack?: BodyFocusStackState;
+  interval?: BodyIntervalState;
 }

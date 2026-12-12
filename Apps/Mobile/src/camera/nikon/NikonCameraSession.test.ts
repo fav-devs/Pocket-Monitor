@@ -63,6 +63,7 @@ class FakeNikon {
     [NikonProp.movieShutterMode, [1]],
   ]);
   recording = false;
+  refuseRecord = false;
   appModeRefusals = 0;
   pendingDataOut: { op: number; tid: number; params: number[] } | null = null;
 
@@ -132,6 +133,7 @@ class FakeNikon {
           case PtpOp.getLiveViewImageEx:
             return this.reply(send, tid, PtpResponse.ok, liveObject(this.recording));
           case PtpOp.startMovieRecInCard:
+            if (this.refuseRecord) return this.reply(send, tid, PtpResponse.accessDenied);
             this.recording = true;
             return this.reply(send, tid, PtpResponse.ok);
           case PtpOp.endMovieRec:
@@ -206,6 +208,40 @@ describe('NikonCameraSession', () => {
     expect(cam.ops).toContain(PtpOp.confirmPairing);
     expect(session.getState().connection.phase).toBe('live');
     await session.disconnect();
+  });
+
+  it('publishes the body settings, writes EV on the movie side and says why a start was refused', async () => {
+    const cam = new FakeNikon();
+    cam.props.set(NikonProp.movieExposureBiasCompensation, [...putU16le(0)]);
+    cam.props.set(NikonProp.movieRecProhibitionCondition, [...putU32le(1 << 3)]);
+    cam.props.set(NikonProp.movieAFSpeed, [0xfb]);
+    cam.refuseRecord = true;
+    const session = new NikonCameraSession({ socketFactory: cam.factory, sessionId: 'body' });
+    const notices: string[] = [];
+    session.onEvent((e) => e.type === 'notice' && notices.push(e.notice.message));
+    await session.connect(target);
+    await until(() => session.getState().body != null);
+    expect(session.body).toBeDefined();
+    expect(session.getState().body!.settings.find((r) => r.id === 'af.speed')?.value).toBe('-5');
+    await session.control.setEv(-0.7);
+    expect(cam.writes.at(-1)).toEqual({ property: NikonProp.movieExposureBiasCompensation, data: [...putU16le(-666 & 0xffff)] });
+    await session.control.startRecording();
+    expect(session.getState().recording.recording).toBe(false);
+    expect(notices).toContain('Not recording: The card is full.');
+    await session.disconnect();
+    expect(session.getState().body).toBeUndefined();
+  });
+
+  it('enters live view only once the prohibition condition clears, and names the cause otherwise', async () => {
+    const cam = new FakeNikon();
+    cam.props.set(NikonProp.liveViewProhibitionCondition, [...putU32le(1 << 17)]);
+    const session = new NikonCameraSession({ socketFactory: cam.factory, sessionId: 'hot' });
+    await session.connect(target);
+    expect(session.getState().connection.phase).toBe('failed');
+    expect(session.getState().connection.error).toMatch(/too warm/);
+    expect(cam.ops).not.toContain(PtpOp.startLiveView);
+    const ops = cam.ops;
+    expect(ops.indexOf(PtpOp.getDeviceInfo)).toBeGreaterThan(-1);
   });
 
   it('fails plainly where the platform cannot open sockets', async () => {

@@ -43,6 +43,8 @@ export class PtpIpConnectionError extends Error {
   constructor(
     readonly code: 'initFailed' | 'timeout' | 'closed' | 'protocol',
     message: string,
+    /** Init_Fail's reason, where the camera sent one. */
+    readonly initReason?: 'rejectedInitiator' | 'busy' | 'unspecified' | 'unknown',
   ) {
     super(message);
     this.name = 'PtpIpConnectionError';
@@ -130,7 +132,7 @@ export class PtpIpConnection {
       const ack = await conn.commandWaiter!.next(timeout, 'Init_Command_Ack');
       if (ack.type === PtpIpPacketType.initFail) {
         const fail = parseInitFail(ack.payload);
-        throw new PtpIpConnectionError('initFailed', fail.reason === 'busy' ? 'The camera is busy with another app' : 'The camera refused this phone');
+        throw new PtpIpConnectionError('initFailed', fail.reason === 'busy' ? 'The camera is busy with another app' : 'The camera refused this phone', fail.reason);
       }
       if (ack.type !== PtpIpPacketType.initCommandAck) throw new PtpIpConnectionError('protocol', `Unexpected packet ${ack.type} during Init`);
       const parsed = parseInitCommandAck(ack.payload);

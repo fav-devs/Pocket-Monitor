@@ -22,6 +22,7 @@ import type {
   SavedCamera,
 } from '../types';
 import { demoLookFor, demoMediaItems, studioSvg, svgDataUrl } from './demoMedia';
+import { attachDemoNikonBody } from '../nikon/demoBody';
 
 type Listener<T> = (value: T) => void;
 type DemoVideoScene = Extract<VideoSource, { kind: 'demo' }>['scene'];
@@ -162,6 +163,7 @@ export class DemoCameraSession implements CameraSession {
       power: { ...s.power, batteryPercent: 78, storageFreeMb: 61_200, storageTotalMb: 122_000, sdPresent: true },
     }));
     this.startSimulation();
+    if (this.state.identity?.vendor === 'nikon') this.nikonBody = attachDemoNikonBody(this, (m) => this.set(m), (m, tone) => this.notice(m, tone));
   }
 
   async disconnect(): Promise<void> {
@@ -229,6 +231,14 @@ export class DemoCameraSession implements CameraSession {
   private stopSimulation() {
     this.timers.forEach(clearInterval);
     this.timers = [];
+    this.nikonBody?.stop();
+    this.nikonBody = null;
+  }
+
+  /** The demo ZR's body settings (movie AF, timecode, Picture Control, cards, focus pull), simulated. */
+  private nikonBody: ReturnType<typeof attachDemoNikonBody> | null = null;
+  get body() {
+    return this.nikonBody?.controller;
   }
 
   private delay = (ms = 120) => new Promise((r) => setTimeout(r, ms));

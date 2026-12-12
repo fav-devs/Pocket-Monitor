@@ -101,11 +101,12 @@ const UPSTREAM_BODY: Partial<Record<KnownModelId, string>> = {
 const POCKET_MONITOR_NARROWING: Partial<Record<CameraVendor, Partial<ControlCapabilityTable>>> = {
   nikon: {
     // Built: ISO, shutter (speed circuit), white balance, iris, focus mode, record, timecode,
-    // level, sound meter. Not yet: tap focus (ChangeAfArea), codec/format pickers, audio settings,
-    // stills, media, Multiview.
-    tapFocus: 'unknown',
+    // level, sound meter; wave 2 adds tap focus (ChangeAfArea + AfDrive), EV in photo and video
+    // (OpenCine d39f1d35: upstream's fixture still reads `unknown` for EV, but its session drives
+    // it), and the codec / format pickers in the Camera sheet. Not yet: audio settings, stills,
+    // media, Multiview.
+    exposureCompensation: 'offered',
     codecColor: 'readout',
-    recordingFormat: 'readout',
     audio: 'unknown',
     liveAudioLevels: 'readout',
     photo: 'unknown',

@@ -2,6 +2,7 @@ import {
   ArrowDown01Icon,
   ArrowUp01Icon,
   Bug01Icon,
+  Camera01Icon,
   Delete02Icon,
   Download01Icon,
   MessageQuestionIcon,
@@ -10,11 +11,13 @@ import {
   Shield01Icon,
 } from '@hugeicons/core-free-icons';
 import { useState } from 'react';
+import { useCameraSession } from '@/camera';
 import { Icon } from '@/components/icon';
 import { SettingsRow } from '@/components/settings-ui';
 import { useTheme } from '@/constants/theme';
 import { ActionRow, Group, LinkRow, ValueRow } from '../components/ui';
-import { clearConnectionEvents } from '../diagnostics';
+import { clearConnectionEvents, diagnosticsFileName } from '../diagnostics';
+import { shareTextReport } from '../shareText';
 import { useShareDiagnostics } from '../useShareDiagnostics';
 
 /** Support: report a problem, share diagnostics, local report options (`MonitorSupportSettings`). */
@@ -23,6 +26,7 @@ export function SupportSection({ onReport, onPrivacy }: { onReport: () => void; 
   const diagnostics = useShareDiagnostics();
   const [expanded, setExpanded] = useState(false);
   const [cleared, setCleared] = useState(false);
+  const scan = useCapabilityScan();
   return (
     <>
       <Group label="Help & feedback" note={diagnostics.note}>
@@ -59,6 +63,16 @@ export function SupportSection({ onReport, onPrivacy }: { onReport: () => void; 
               action="Save"
               onPress={() => void diagnostics.share()}
             />
+            {scan.available ? (
+              <ActionRow
+                icon={Camera01Icon}
+                title="Camera capability scan"
+                action={scan.running ? 'Scanning' : 'Share'}
+                disabled={scan.running}
+                onPress={() => void scan.run()}
+                testID="support.capabilityScan"
+              />
+            ) : null}
             <ActionRow
               icon={Delete02Icon}
               title="Delete connection events"
@@ -76,4 +90,30 @@ export function SupportSection({ onReport, onPrivacy }: { onReport: () => void; 
       </Group>
     </>
   );
+}
+
+/**
+ * The read-only capability scan (OpenCine 515ae5c4): what the connected body answers, as a text
+ * report for a problem report. Offered only where the session has one (a connected Nikon).
+ */
+function useCapabilityScan() {
+  const session = useCameraSession();
+  const [running, setRunning] = useState(false);
+  const scan = session.body?.capabilityScan;
+  return {
+    available: !!scan,
+    running,
+    run: async () => {
+      if (!scan || running) return;
+      setRunning(true);
+      try {
+        const text = await scan();
+        await shareTextReport(diagnosticsFileName('capability-scan'), 'Camera capability scan', text);
+      } catch {
+        // A refused or dropped scan shares nothing; the camera session reports the link itself.
+      } finally {
+        setRunning(false);
+      }
+    },
+  };
 }

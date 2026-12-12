@@ -7,6 +7,7 @@ import { fonts, spacing, useThemedStyles } from '@/constants/theme';
 import { COLOR_LABEL, MODE_LABEL, WB_PRESET_LABEL, isPhotoMode } from '../format';
 import { useLiveUi, type CameraTab, type CaptureSheetId } from '../liveUiStore';
 import { PanelGrid, PanelHeading, PanelHint, PanelKey, PanelLabel, PanelSegments } from '../panel/kit';
+import { BodyFormatSheet } from './BodySettings';
 import { MonitorValueDrum } from './MonitorValueDrum';
 
 export const nearestIndex = (options: number[], value: number | null | undefined) => {
@@ -315,6 +316,7 @@ export const CAPTURE_PANEL_TITLES: Record<CapturePanel['kind'], string> = {
 export function CaptureSheetBody({ id }: { id: 'format' | 'mode' }) {
   const s = useCamera((st) => st);
   const locked = s.recording.recording;
+  if (id === 'format' && s.body?.settings.some((r) => r.group === 'format')) return <BodyFormatSheet body={s.body} locked={locked} />;
   if (id === 'format') return <FormatSheet s={s} locked={locked} />;
   return (
     <View testID="monitor.panel.mode">

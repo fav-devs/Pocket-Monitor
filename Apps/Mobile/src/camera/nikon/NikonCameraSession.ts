@@ -34,6 +34,7 @@ import {
   parseDeviceInfo,
   parseLiveViewHeader,
   parseNikonEventList,
+  PtpEventCode,
   PtpOp,
   PtpResponse,
   readOperationFor,
@@ -52,11 +53,32 @@ import {
   writeOperationFor,
   type NikonPropertyWrite,
   type PtpEvent,
+  classifyConnectFailure,
+  compressionFallback,
+  connectFailureHeadline,
+  connectFailureHint,
+  descriptorNumbers,
+  EventPollCadence,
+  LIVE_VIEW_COMPRESSION,
+  LIVE_VIEW_PROHIBITION_INTERVAL_MS,
+  LIVE_VIEW_READINESS_INTERVAL_MS,
+  LIVE_VIEW_READINESS_POLLS,
+  liveViewBias,
+  liveViewGate,
+  liveViewProhibitionMessage,
+  liveViewReadiness,
+  parsePropertyDescriptor,
+  powerZoomParams,
+  recordInterruption,
+  renderCapabilityScan,
+  runCapabilityScan,
 } from '@/core/nikon';
+import { recordInterruptionNotice } from '@/core/cameras/notices';
 import { nikonModelId } from '@/core/cameras/capabilities';
 import { LevelReading, levelSlice } from '@/core/gimbal/worldLevel';
 import { initialCameraState } from '../defaults';
 import type {
+  BodySettingsController,
   CameraController,
   CameraMediaService,
   CameraSession,
@@ -69,7 +91,8 @@ import type {
 } from '../session';
 import type { CameraModelId, CameraState, DiscoveredCamera, FocusMode, MotionWaypoint, SavedCamera } from '../types';
 import { clearJpegFrames, publishJpegFrame } from './frames';
-import { PtpIpConnection, type SocketFactory } from './ptpipConnection';
+import { NikonBody, type NikonBodyPort } from './body';
+import { PtpIpConnection, PtpIpConnectionError, type SocketFactory } from './ptpipConnection';
 
 type Listener<T> = (value: T) => void;
 
@@ -117,6 +140,11 @@ export class NikonCameraSession implements CameraSession {
   private frameBytes = 0;
   private statsAt = 0;
   private readonly sessionId: string;
+  /** The body's own settings and runs (wave 2): `CameraState.body` and `this.body`. */
+  private nikonBody: NikonBody | null = null;
+  /** Event polls between frames, paced by the poll's round trip (OpenCine bd925ca8). */
+  private cadence = new EventPollCadence(LIVE_FRAME_MS);
+  private sessionOpened = false;
 
   constructor(private readonly options: NikonSessionOptions, model: CameraModelId = 'nikon-zr') {
     this.state = initialCameraState(model);
@@ -195,8 +223,9 @@ export class NikonCameraSession implements CameraSession {
       await this.startLive(conn, generation);
     } catch (e) {
       if (generation !== this.generation) return;
+      const opened = this.sessionOpened;
       this.teardown();
-      this.phase('failed', undefined, friendlyError(e));
+      this.phase('failed', undefined, friendlyError(e, opened));
     }
   }
 
@@ -206,6 +235,7 @@ export class NikonCameraSession implements CameraSession {
     if (open.responseCode !== PtpResponse.ok && open.responseCode !== PtpResponse.sessionAlreadyOpen) {
       throw new Error(`The camera refused the session (${responseName(open.responseCode)})`);
     }
+    this.sessionOpened = true;
     if (generation !== this.generation) return;
     let appMode = await this.enterAppControl(conn);
     if (savedProfileProbe(appMode) === 'requiresPairing' && this.policy.supportsPairing) {
@@ -230,7 +260,60 @@ export class NikonCameraSession implements CameraSession {
         identity: { ...(s.identity ?? { id: this.lastTarget?.id ?? 'nikon', name, model }), name, model, vendor: 'nikon', serial: device.serialNumber || undefined, firmware: device.deviceVersion || undefined },
         capabilities: initialCameraState(model).capabilities,
       }));
+      this.attachBody(conn, name);
     }
+  }
+
+  /** The PTP/IP side of the body's settings: raw bytes, Ex where the body has it, descriptors. */
+  private attachBody(conn: PtpIpConnection, name: string) {
+    this.nikonBody?.dispose();
+    const port: NikonBodyPort = {
+      read: async (property) => {
+        const op = readOperationFor(property);
+        if (op === PtpOp.getDevicePropValueEx && !this.policy.supportsExtendedPropertyOps) return null;
+        const r = await conn.transact(op, [property], { dataIn: true });
+        return r.responseCode === PtpResponse.ok ? r.data : null;
+      },
+      write: (property, data) => this.write(conn, { property, data }),
+      transact: (op, params = [], opts) => conn.transact(op, params, opts ?? {}),
+      describe: async (property) => {
+        const ex = readOperationFor(property) === PtpOp.getDevicePropValueEx;
+        if (ex && !this.policy.supportsExtendedPropertyOps) return null;
+        const r = await conn.transact(ex ? PtpOp.getDevicePropDescEx : PtpOp.getDevicePropDesc, [property], { dataIn: true });
+        if (r.responseCode !== PtpResponse.ok) return null;
+        const d = parsePropertyDescriptor(r.data, ex);
+        if (d?.values?.some((v) => typeof v === 'bigint')) return d.values.map((v) => BigInt(v));
+        return descriptorNumbers(d);
+      },
+      supports: (op) => this.policy.supports(op),
+    };
+    const body = new NikonBody(port, {
+      state: () => this.state,
+      notice: (m, tone) => this.notice(m, tone),
+      changed: () => this.publishBody(),
+      focusModeLabel: () => this.focusLabel,
+    });
+    body.setCameraName(name);
+    this.nikonBody = body;
+  }
+
+  private focusLabel: string | null = null;
+
+  private publishBody() {
+    const body = this.nikonBody;
+    if (!body) return;
+    const card = body.activeCard();
+    const ev = body.exposure();
+    const remaining = body.remainingSec();
+    this.set((s) => ({
+      ...s,
+      body: body.state(s),
+      exposure: { ...s.exposure, ev: ev.ev ?? s.exposure.ev, evOptions: ev.options.length ? ev.options : s.exposure.evOptions },
+      recording: { ...s.recording, remainingSec: remaining ?? s.recording.remainingSec },
+      power: card?.freeBytes != null ? { ...s.power, storageFreeMb: Math.round(card.freeBytes / 1_000_000) } : s.power,
+      // The photo/video selector is a switch on the body: read, never written.
+      format: body.selectorKnown ? { ...s.format, shootingMode: body.photo ? 'photo' : 'video', shootingModeOptions: [body.photo ? 'photo' : 'video'] } : s.format,
+    }));
   }
 
   private async enterAppControl(conn: PtpIpConnection): Promise<number> {
@@ -254,25 +337,59 @@ export class NikonCameraSession implements CameraSession {
   private liveTimer: ReturnType<typeof setTimeout> | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
 
+  /**
+   * Live-view entry in the Nikon MTP spec's order (OpenCine 7a9da008): tuning writes, then
+   * StartLiveView only while LiveViewProhibitionCondition reads 0, then DeviceReady while busy.
+   * Compression follows the link (OpenCine bd925ca8): the camera's own access point favours
+   * latency; a refused byte falls back one step.
+   */
   private async startLive(conn: PtpIpConnection, generation: number) {
     this.phase('live-start', 'Starting live view');
-    for (const w of liveViewConfigWrites()) await this.write(conn, w).catch(() => undefined);
+    const path = this.lastTarget && 'path' in this.lastTarget && this.lastTarget.path.kind !== 'softap' ? 'network' : 'accessPoint';
+    let compression: number | null = LIVE_VIEW_COMPRESSION[liveViewBias(path)];
+    const [size] = liveViewConfigWrites();
+    await this.write(conn, size).catch(() => undefined);
+    while (compression != null) {
+      const code = await this.write(conn, { property: NikonProp.liveViewImageCompression, data: Uint8Array.of(compression) }).catch(() => PtpResponse.ok);
+      if (code === PtpResponse.ok) break;
+      compression = compressionFallback(compression);
+    }
+    for (let read = 0; ; read++) {
+      const raw = await this.read(conn, NikonProp.liveViewProhibitionCondition).catch(() => null);
+      const gate = liveViewGate(raw, read);
+      if (gate === 'start') break;
+      if (gate === 'refuse') throw new Error(liveViewProhibitionMessage(raw ?? 0));
+      await new Promise((r) => setTimeout(r, LIVE_VIEW_PROHIBITION_INTERVAL_MS));
+      if (generation !== this.generation) return;
+    }
     const start = await conn.transact(PtpOp.startLiveView);
     if (start.responseCode !== PtpResponse.ok && start.responseCode !== PtpResponse.deviceBusy) {
       throw new Error(`Live view did not start (${responseName(start.responseCode)})`);
+    }
+    if (this.policy.supports(PtpOp.deviceReady)) {
+      for (let i = 0; i < LIVE_VIEW_READINESS_POLLS; i++) {
+        const ready = liveViewReadiness((await conn.transact(PtpOp.deviceReady).catch(() => null))?.responseCode ?? PtpResponse.ok);
+        if (ready === 'ready') break;
+        if (ready === 'refused') throw new Error('Live view did not start (the camera was not ready)');
+        await new Promise((r) => setTimeout(r, LIVE_VIEW_READINESS_INTERVAL_MS));
+      }
     }
     if (generation !== this.generation) return;
     this.video = { kind: 'jpeg', sessionId: this.sessionId };
     this.set((s) => ({ ...s, connection: { ...s.connection, phase: 'live', detail: undefined, error: undefined, signalBars: 3 } }));
     this.statsAt = Date.now();
     await this.poll(conn).catch(() => undefined);
+    await this.nikonBody?.readDescriptors().catch(() => undefined);
     this.pollTimer = setInterval(() => void this.poll(conn).catch(() => undefined), POLL_MS);
     const pump = async () => {
       if (generation !== this.generation || !conn.isOpen) return;
       const began = Date.now();
       try {
         const r = await conn.transact(PtpOp.getLiveViewImageEx, [], { dataIn: true, timeoutMs: 4000 });
-        if (r.responseCode === PtpResponse.ok) this.onLiveObject(r.data);
+        if (r.responseCode === PtpResponse.ok) {
+          this.onLiveObject(r.data);
+          if (this.cadence.frameDelivered(Date.now())) await this.pollEvents(conn);
+        }
       } catch {
         // A missed frame is retried on the next tick; a closed link ends the pump via onClose.
       }
@@ -297,6 +414,7 @@ export class NikonCameraSession implements CameraSession {
     try {
       const h = parseLiveViewHeader(obj);
       rotation = rotationDisplayDegrees(h.rotation);
+      this.nikonBody?.onHeader(h);
       this.set((s) => ({
         ...s,
         recording: {
@@ -337,15 +455,13 @@ export class NikonCameraSession implements CameraSession {
     for (const p of POLLED) values.set(p, await this.read(conn, p).catch(() => null));
     const mode = await this.read(conn, NikonProp.movieShutterMode).catch(() => null);
     if (mode != null) this.shutterMode = shutterModeOf(mode);
-    if (this.policy.supports(PtpOp.getEvent)) {
-      const ev = await conn.transact(PtpOp.getEvent, [], { dataIn: true }).catch(() => null);
-      if (ev?.responseCode === PtpResponse.ok) parseNikonEventList(ev.data).forEach((e) => this.onPtpEvent(e));
-    }
+    if (this.video.kind === 'none') await this.pollEvents(conn);
     const v = (p: number) => values.get(p) ?? null;
     const isoAuto = v(NikonProp.movieISOAutoControl);
     if (isoAuto != null) this.isoAuto = isoAuto !== 0;
     const wbLabel = v(NikonProp.movieWhiteBalance) != null ? whiteBalanceModeLabel(v(NikonProp.movieWhiteBalance)!) : null;
     const focus = v(NikonProp.movieFocusMode) != null ? movieFocusModeLabel(v(NikonProp.movieFocusMode)!) : null;
+    if (focus) this.focusLabel = focus;
     this.set((s) => ({
       ...s,
       exposure: {
@@ -365,11 +481,22 @@ export class NikonCameraSession implements CameraSession {
       focus: { ...s.focus, mode: focus ? focusModeOf(focus) : s.focus.mode },
       power: v(NikonProp.batteryLevel) != null ? { ...s.power, batteryPercent: batteryPercent(v(NikonProp.batteryLevel)!) } : s.power,
     }));
+    if (this.nikonBody && !this.nikonBody.isDriving()) await this.nikonBody.poll().catch(() => undefined);
+  }
+
+  /** GetEvent between frames at the paced stride (Android and iOS alike), or from the poll before live view. */
+  private async pollEvents(conn: PtpIpConnection) {
+    if (!this.policy.supports(PtpOp.getEvent)) return;
+    const began = Date.now();
+    const ev = await conn.transact(PtpOp.getEvent, [], { dataIn: true }).catch(() => null);
+    this.cadence.pollCompleted(Date.now() - began);
+    if (ev?.responseCode === PtpResponse.ok) parseNikonEventList(ev.data).forEach((e) => this.onPtpEvent(e));
   }
 
   private onPtpEvent(e: PtpEvent) {
     const rec = eventRecordState(e);
     if (rec == null) return;
+    if (e.code === PtpEventCode.movieRecordInterrupted && this.state.recording.recording) this.notice(recordInterruptionNotice(recordInterruption(e.parameters[0])), 'error');
     const was = this.state.recording.recording;
     if (rec === 'recording' && !was) this.recordStartedAt = Date.now();
     this.set((s) => ({ ...s, recording: { ...s.recording, recording: rec === 'recording', elapsedSec: rec === 'recording' ? s.recording.elapsedSec : 0 } }));
@@ -388,6 +515,11 @@ export class NikonCameraSession implements CameraSession {
 
   private teardown() {
     this.stopLive();
+    this.nikonBody?.dispose();
+    this.nikonBody = null;
+    this.sessionOpened = false;
+    this.cadence = new EventPollCadence(LIVE_FRAME_MS);
+    this.set((s) => (s.body ? { ...s, body: undefined } : s));
     this.levelReading = new LevelReading();
     this.conn?.close();
     this.conn = null;
@@ -433,8 +565,13 @@ export class NikonCameraSession implements CameraSession {
 
   readonly control: CameraController = {
     startRecording: async () => {
-      const r = await this.requireConn().transact(PtpOp.startMovieRecInCard);
-      if (r.responseCode !== PtpResponse.ok) return this.notice(`Recording did not start (${responseName(r.responseCode)})`, 'warning');
+      const conn = this.requireConn();
+      await this.nikonBody?.exitPunchBeforeRecording();
+      const r = await conn.transact(PtpOp.startMovieRecInCard);
+      if (r.responseCode !== PtpResponse.ok) {
+        const why = this.nikonBody ? await this.nikonBody.startRefusalNotice(r.responseCode).catch(() => null) : null;
+        return this.notice(why ?? `Recording did not start (${responseName(r.responseCode)})`, 'warning');
+      }
       this.recordStartedAt = Date.now();
       this.set((s) => ({ ...s, recording: { ...s.recording, recording: true, elapsedSec: 0 } }));
       this.emit({ type: 'recording-started' });
@@ -459,7 +596,11 @@ export class NikonCameraSession implements CameraSession {
       if (!w) return this.notice('The camera is set to shutter angle: change it on the camera', 'warning');
       await this.writeAll([w], `shutter 1/${denom}`);
     },
-    setEv: this.unsupported,
+    setEv: async (ev) => {
+      const w = this.nikonBody?.evWrite(ev);
+      if (!w) return this.notice('Exposure compensation is out of the camera’s range', 'info');
+      await this.writeAll([w], `EV ${ev > 0 ? '+' : ''}${ev}`);
+    },
     setAperture: async (f) => {
       await this.writeAll([apertureWrite(f)], `f/${f}`);
     },
@@ -477,14 +618,41 @@ export class NikonCameraSession implements CameraSession {
       const w = focusModeWrite(mode === 'afs' ? 'AF-S' : mode === 'afc' ? 'AF-C' : 'MF');
       if (w) await this.writeAll([w], 'focus mode');
     },
-    focusAt: this.unsupported,
+    focusAt: async (point) => {
+      if (!this.nikonBody) return this.unsupported();
+      const r = await this.nikonBody.focusAt(point);
+      if (r !== 'refused') this.set((s) => ({ ...s, focus: { ...s.focus, x: point.x, y: point.y, hasPoint: true } }));
+    },
     setManualFocus: this.unsupported,
     setZoom: async () => undefined,
-    zoomBy: () => undefined,
+    /** Power zoom lenses only (OpenCine 0791da4e): PowerZoomDrive by direction and speed. */
+    zoomBy: (delta) => {
+      const conn = this.conn;
+      if (!conn?.isOpen || !this.nikonBody?.powerZoom() || !this.policy.supports(PtpOp.powerZoomDrive)) return;
+      const params = powerZoomParams(delta === 0 ? null : delta > 0 ? 'tele' : 'wide', Math.min(5, Math.max(1, Math.round(Math.abs(delta) * 5))));
+      void conn.transact(PtpOp.powerZoomDrive, params).catch(() => undefined);
+    },
     startTracking: this.unsupported,
     stopTracking: async () => undefined,
     setAudio: this.unsupported,
   };
+
+  /** The body's own settings and runs while a Nikon is connected (wave 2 port). */
+  get body(): BodySettingsController | undefined {
+    const b = this.nikonBody;
+    if (!b) return undefined;
+    return {
+      set: (id, value) => b.set(id, value),
+      focusPull: b.pullController,
+      focusStack: b.stackController,
+      interval: b.intervalController,
+      capabilityScan: async () => {
+        const conn = this.requireConn();
+        const report = await runCapabilityScan((op, params) => conn.transact(op, params, { dataIn: true }), { recording: this.state.recording.recording });
+        return renderCapabilityScan(report);
+      },
+    };
+  }
 
   readonly gimbal: GimbalController = {
     drive: () => undefined,
@@ -520,8 +688,15 @@ function focusModeOf(label: string): FocusMode {
   return label === 'AF-S' ? 'afs' : label === 'MF' ? 'mf' : 'afc';
 }
 
-function friendlyError(e: unknown): string {
+/** The cause first, then what to do (OpenCine 515ae5c4, d0e5070e). */
+function friendlyError(e: unknown, sessionOpen = false): string {
   const message = e instanceof Error ? e.message : String(e);
-  if (/timeout|did not answer|No Init/i.test(message)) return 'The camera did not answer. Join the camera Wi-Fi (or the same network), turn on Connect to smart device on the camera, then try again.';
-  return message;
+  const failure = classifyConnectFailure({
+    message,
+    sessionOpen,
+    code: e instanceof PtpIpConnectionError ? e.code : undefined,
+    initReason: e instanceof PtpIpConnectionError ? e.initReason : undefined,
+  });
+  if (failure === 'other' || failure === 'refused') return message;
+  return `${connectFailureHeadline(failure)}. ${connectFailureHint(failure)}`;
 }

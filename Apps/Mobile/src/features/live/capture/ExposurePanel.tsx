@@ -6,7 +6,7 @@ import { monitorPanel as P } from '@/constants/monitor';
 import { fonts, useThemedStyles } from '@/constants/theme';
 import { usePreferences } from '@/state/preferences';
 import { apertureLabel, evLabel, isPhotoMode, shutterAngleLabel, shutterLabel } from '../format';
-import { PanelKey, PanelLabel, PanelSegments, PanelToggleKey } from '../panel/kit';
+import { PanelHint, PanelKey, PanelLabel, PanelSegments, PanelToggleKey } from '../panel/kit';
 import { nearestIndex, useWrite } from './CaptureSheetHost';
 import { ExposurePresets } from './ExposurePresets';
 import { MonitorValueDrum } from './MonitorValueDrum';
@@ -48,6 +48,10 @@ export function ExposurePanel() {
   const fps = useCamera((s) => s.format.fps);
   const photo = useCamera((s) => isPhotoMode(s.format.shootingMode));
   const hasAperture = useCamera((s) => s.capabilities.aperture);
+  // A body that reports its own program (Nikon): the dial owns it; the aperture or EV can be the camera's.
+  const program = useCamera((s) => s.body?.program ?? null);
+  const apertureOwned = useCamera((s) => s.body?.apertureOwned ?? null);
+  const evUnavailable = useCamera((s) => s.body?.evUnavailable ?? null);
   const angle = usePreferences((p) => !!p.shutterUsesAngle);
   const setPref = usePreferences((p) => p.set);
   const useAngle = angle && !photo;
@@ -55,20 +59,26 @@ export function ExposurePanel() {
   const apertures = e.apertureOptions ?? [];
   const manual = e.mode === 'manual';
   // EV biases the camera's own exposure: it applies while anything is automatic.
-  const evApplies = !manual || e.isoAuto || e.shutterAuto;
+  const evApplies = program != null ? !evUnavailable : !manual || e.isoAuto || e.shutterAuto;
   const evIndex = nearestIndex(e.evOptions, e.ev);
   const shutterText = (d: number | null) => (useAngle ? shutterAngleLabel(d, fps) : shutterLabel(d));
 
   return (
     <View testID="monitor.panel.exposure">
-      <View style={styles.program}>
-        <PanelSegments
-          accessibilityLabel="Exposure program"
-          options={['M', 'AUTO']}
-          selected={manual ? 0 : 1}
-          onSelect={(i) => write(control.setExposureMode(i === 0 ? 'manual' : 'auto'))}
-        />
-      </View>
+      {program != null ? (
+        <Row label="MODE">
+          <ReadOnly label="Exposure program" value={program} />
+        </Row>
+      ) : (
+        <View style={styles.program}>
+          <PanelSegments
+            accessibilityLabel="Exposure program"
+            options={['M', 'AUTO']}
+            selected={manual ? 0 : 1}
+            onSelect={(i) => write(control.setExposureMode(i === 0 ? 'manual' : 'auto'))}
+          />
+        </View>
+      )}
       <ExposurePresets />
       {e.isoAuto ? (
         <Row label="ISO MAX">
@@ -162,18 +172,24 @@ export function ExposurePanel() {
           />
         </View>
       </Row>
+      {program != null && evUnavailable ? <PanelHint>{evUnavailable}</PanelHint> : null}
       {hasAperture && apertures.length > 0 ? (
         <Row label="Aperture">
-          <MonitorValueDrum
-            tone="panel"
-            compact
-            accessibilityLabel="Aperture"
-            options={apertures.map((f) => apertureLabel(f))}
-            index={nearestIndex(apertures, e.aperture)}
-            onChange={(i) => write(control.setAperture(apertures[i]))}
-          />
+          {apertureOwned ? (
+            <ReadOnly label="Aperture" value={e.aperture != null ? apertureLabel(e.aperture) : '--'} />
+          ) : (
+            <MonitorValueDrum
+              tone="panel"
+              compact
+              accessibilityLabel="Aperture"
+              options={apertures.map((f) => apertureLabel(f))}
+              index={nearestIndex(apertures, e.aperture)}
+              onChange={(i) => write(control.setAperture(apertures[i]))}
+            />
+          )}
         </Row>
       ) : null}
+      {hasAperture && apertureOwned ? <PanelHint>{apertureOwned}</PanelHint> : null}
     </View>
   );
 }

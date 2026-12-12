@@ -234,6 +234,43 @@ export interface CameraSession {
    * session cannot send camera Bluetooth commands (desktop, watcher).
    */
   readonly livestream?: CameraLivestreamController;
+
+  /**
+   * Optional (additive, wave 2). The body's own settings (`CameraState.body`): pick a label for a
+   * `BodySetting`, run focus pull and stacking, and a read-only capability scan for diagnostics.
+   */
+  readonly body?: BodySettingsController;
+}
+
+/** Optional (additive, wave 2). See `CameraState.body`. */
+export interface BodySettingsController {
+  /** Writes `value` (one of the setting's `options`). Refusals arrive as notices. */
+  set(id: string, value: string): Promise<void>;
+  focusPull?: {
+    /** Adds a mark at a picture point (0…1); at most six, the oldest drops. */
+    addMark(point: PicturePoint): void;
+    removeMark(id: number): void;
+    clear(): void;
+    setMode(mode: 'pull' | 'sequence'): void;
+    /** `id` null sets the hold new marks get. */
+    setHold(id: number | null, seconds: number): void;
+    start(): Promise<void>;
+    /** PULL: rack to the next mark. */
+    next(): void;
+    stop(): void;
+  };
+  focusStack?: {
+    configure(change: { frames?: number; step?: number; direction?: 'near' | 'infinity' }): void;
+    start(): Promise<void>;
+    stop(): void;
+  };
+  interval?: {
+    configure(change: { shutter?: 'camera' | 'bulb' | 'time'; shots?: number; gap?: number; open?: number }): void;
+    start(): Promise<void>;
+    stop(): void;
+  };
+  /** Read-only capability scan, as text for a diagnostics report. Refuses while recording. */
+  capabilityScan?(): Promise<string>;
 }
 
 /** What the connected body can publish on its own (Core `CameraStreamPublishing`). */
