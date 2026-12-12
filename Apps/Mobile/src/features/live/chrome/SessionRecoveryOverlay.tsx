@@ -102,7 +102,7 @@ export function SessionRecoveryOverlay({
             {idle ? (
               onDemo ? <Action title="Demo camera" icon={Video01Icon} primary onPress={onDemo} /> : null
             ) : (
-              <Action title="Retry connection" icon={Refresh01Icon} primary onPress={onRetry} />
+              <Action title="Retry" icon={Refresh01Icon} primary onPress={onRetry} />
             )}
             <Action title="Cameras" icon={ArrowLeft01Icon} onPress={onExit} />
           </View>
@@ -133,8 +133,8 @@ function createStyles(_colors: ThemeColors) {
       paddingHorizontal: spacing.lg,
       paddingVertical: spacing.lg,
       borderRadius: 28,
-      // Near-opaque: live chrome under the card must not read through its copy.
-      backgroundColor: 'rgba(16,16,16,0.96)',
+      // Opaque: live chrome under the card must not read through its copy.
+      backgroundColor: '#101010',
     },
     title: { marginTop: spacing.xs, fontFamily: fonts.semibold, fontSize: 20, color: onVideo.ink, textAlign: 'center' as const },
     detail: { fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, color: onVideo.inkMuted, textAlign: 'center' as const },
