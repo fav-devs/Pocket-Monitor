@@ -114,6 +114,35 @@ Spec: `../../docs/clip-metadata.md` §6 (batch folder + `handoff.json`, routes, 
 - UI: Settings → Media → AI Cut (mode, waiting batches), Library → Select → More → Send to AI Cut,
   the playback share sheet's Send to AI Cut, the library's "N waiting for AI Cut".
 
+## Reference frames and the LUT split
+
+Ported from OpenCine's continuity reference and LUT split divider (Apache-2.0; hashes in
+`../../docs/upstream-port-2026-12.md`, Wave 2). Copy table: `src/core/reference/fixtures/reference-copy.tsv`.
+
+- `src/core/reference/`: pure and tested. Modes (Blend, Split, Blink), Blend and Split opacity
+  kept apart, the divider (0..1, 44 pt band), aspect match within 1.5 %, the REF tap policy
+  (save / show-hide / options), blink interval, the kept list (4, newest first, one active) and a
+  small baseline JPEG encoder for frames that come back as RGBA. `src/core/monitor/lutSplit.ts`:
+  the LUT split mode and boundary (0.05..0.95).
+- `src/state/reference.ts` (`pm.reference.v1`; `visible` is never saved, so a launch starts with
+  it off) and `src/state/lutSplit.ts` (`pm.lutSplit.v1`).
+- Pictures stay on the device and are only taken on a tap or `D`: phones keep JPEGs in the cache
+  folder (`files.ts`; the OS may clear it and the entry goes with it); web and desktop keep data
+  URLs in IndexedDB `pm-references` (`files.web.ts`). Nothing is uploaded or logged.
+- Capture (`capture.ts` / `capture.web.ts`) is always the clean picture, no LUT or assist: phones
+  live `PocketVideo.snapshot`, phones playback `PocketEdit.grabFrame` + `encodeJpeg`; desktop
+  `reference_capture` (Rust renders the frame on screen with the look swapped out, PNG back);
+  web demo `cleanCapture` (an offscreen demo renderer); a browser clip draws its `<video>`.
+- UI: the movable **REF** item (`reference` in the layout; tap saves or shows, hold opens the
+  inspector), `ReferenceInspector` (one `MonitorPanel`; it closes the other live panels and a
+  tap on the picture closes it without focusing), the overlay and divider handle in
+  `LiveReference.tsx`, and Playback's "Use as reference" well (paused video only).
+- LUT split: Assists › LUT › Full / Split top / Split right plus Divider. Phones and web draw a
+  second picture without the look over the ungraded side (`features/picture/LutSplit.tsx`); the
+  desktop shader takes `split` + `splitAt` from the effects. The handle is on the live picture.
+- Not ported: upstream's TURN live rotation override (`6bf3befb`) and playback ROT (`045f2cb6`);
+  the reference's split maths already takes quarter turns (`splitRect`).
+
 ## Commands
 
 ```bash

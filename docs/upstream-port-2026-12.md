@@ -141,7 +141,7 @@ The owner asked for these three items to be built. Each row says what was there 
   `71bd3bdd` `dc6d5de7` `e34b1177` `8bf4c8b2` `057043dc` `dc068b64`.
 - Multiview and timecode jam (Multiview rows): `e5623d16` `cd1749f7` `fede2839` `6b04e344`
   `7d57c73a` `de3c4ba3`.
-- Reference frames and the LUT split divider (reference rows): `27326326` `14bcd13c` `a7f9c8d0`
+- Reference frames and the LUT split divider (ported, see the reference rows below): `27326326` `14bcd13c` `a7f9c8d0`
   `e7e957b9` `46569a8f` `8eab3d11` `a0285276` `7fe00411` `a47b07d0` `b92f4575` `6259d5ca`
   `3ee6cfec` `266627f9` `1fde95bc` `cc2e97eb` `1a8d2290` `5d37e9f1` `295b8534` `cc8fd43d`
   `b6c30f9a` `9aeab267`.
@@ -177,6 +177,26 @@ The owner asked for these three items to be built. Each row says what was there 
   docs, `b19e0f40` tray switches, `097f1818` scope calibration, `72664549` settings docs,
   `fbf9d4d8`, `ab80fddb`, `afa49d25` and `ce439552` refusal notices, `0f2eee22` false colour and
   zebra, `00d623ef` recording border, `c401d6dc` and `7fbbc54f` focus panel, `ba3d34de` hooks.
+
+### Reference frames and the LUT split
+
+Behaviour ported, not upstream's SwiftUI or Compose views. Rules and copy (Apache-2.0, OpenCine
+`MonitorReference*`) are in `Apps/Mobile/src/core/reference/` with upstream's
+`reference-copy.tsv`; how the pieces fit is in `Apps/Mobile/AGENTS.md`.
+
+| Area | Upstream | Status | Ours |
+| --- | --- | --- | --- |
+| Continuity reference: Blend, Split, independent Split opacity, control fixes | OpenCine `b6c30f9a`, `295b8534`, `cc8fd43d` | **Built.** Blend 50 % and Split 100 % by default, kept apart; divider 0..1 with a 44 pt band; aspect must match within 1.5 % (an unknown live aspect never matches); the reference is a clean picture. Phones, web demo and desktop. Pocket Monitor keeps four references (newest first, one active) and asks before the oldest goes; `visible` is not saved, so each launch starts with the overlay off. | `ff13a34` |
+| REF capture and A/B blink | OpenCine `27326326` | **Built.** Movable **REF** item (`reference` in the live layout): tap saves the first reference, then shows or hides it; hold opens the inspector. Blink 0.1–10 s in tenths, starting on the reference. Desktop and browser key `D` (Rust `UiAction::ToggleReference`). | `ff13a34` |
+| One copy table | OpenCine `1fde95bc`, `e7e957b9` | **Built.** `REFERENCE_COPY` checked against the fixture; Clear, Clear all and the replace line are Pocket Monitor's own rows. | `ff13a34` |
+| Opt-in capture, inspector taps off the picture, picture tap closes, live divider | OpenCine `266627f9`, `3ee6cfec`, `cc2e97eb`, `7fe00411`, `8eab3d11`, `46569a8f` | **Built as behaviour.** Nothing is captured without a tap or key; the inspector is one docked card that closes the other live panels; a tap on the picture closes it without focusing; the divider takes drags only on its band. Playback's "Use as reference" is greyed while playing. | `ff13a34` |
+| Paused playback reference, arming | OpenCine `b92f4575`, `5d37e9f1`, `a0285276`, `6259d5ca`, `1a8d2290` | **Built as behaviour.** Saving from a paused clip shows the reference on the live view. Phones grab the frame with `PocketEdit.grabFrame` and encode JPEG in TS; a browser clip draws its `<video>`; the desktop renders the player's frame clean. | `ff13a34` |
+| Reference docs and UI-test captures | OpenCine `a47b07d0`, `a7f9c8d0`, `9aeab267` | **Docs ported** (`Apps/Mobile/AGENTS.md`, README). Upstream's XCUITest capture has no counterpart; screenshots are taken from the web build. | this commit |
+| Draggable LUT split divider | OpenCine `14bcd13c` | **Built.** `src/core/monitor/lutSplit.ts` (0.05..0.95, centred by default). Phones and browser gain the split (Assists › LUT › Split top / Split right, Divider); desktop's shader reads the boundary (`GradeOptions::split_at`, `splitAt` in the effects). Handle on the live picture, 44 pt band. | `ff13a34` |
+| API snapshots | OpenCine `72d8a531`, `8e2a31ae` | Not applicable (upstream's Swift API baselines). | n/a |
+| Live picture TURN override | OpenCine `6bf3befb` | **Not ported.** It needs a live rotation in three renderers plus focus and zoom mapping; we keep the rotation hold (`fdc8c0c`). The quarter-turn maths for the split is in `splitRect`. | n/a |
+| Playback ROT | OpenCine `045f2cb6`, `796009c4`, `0c0ad8ba` | **Not ported.** The clip editor's Rotate already turns a clip; a playback-only ROT chip is left to a later decision. | n/a |
+| Touch AF and rotation lock tray switches | OpenCine `b19e0f40` | Another wave-2 area (live tray switches). | n/a |
 
 ### OpenPocketCine 0b352e99..origin/main
 

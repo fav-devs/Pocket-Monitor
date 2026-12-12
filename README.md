@@ -51,7 +51,7 @@ Anything you see on screen has to be proven on a physical device before it count
 | Live view | Low-latency feed with a watchdog and recovery. Bigger picture layouts. On-picture controls you can drag into place and save as named layouts per orientation. |
 | Camera control | Record / stop, countdown, stills, exposure, resolution and frame rate, white balance, colour, field of view |
 | Gimbal and lens | Pan and tilt, recentre, flip, gimbal modes and presets, zoom stops, draw-to-track subject tracking, programmed moves |
-| Monitoring | Waveform, vectorscope, histogram, zebra, focus peaking, false colour, LUT preview, guides, grid, audio meters (scopes and meters can be dragged) |
+| Monitoring | Waveform, vectorscope, histogram, zebra, focus peaking, false colour, LUT preview with a draggable before/after divider, guides, grid, audio meters (scopes and meters can be dragged). A continuity reference: save a live or paused-clip frame and lay it over the picture as a blend, a split or an A/B blink. References stay on the device. |
 | Gestures | Hand and finger tracking on the phone's or laptop's camera to steer the gimbal, zoom and record. A double clap recentres the gimbal. |
 | Markers | Add markers while recording with a button, the `M` key, a gamepad or a gesture. Markers are timed from the camera's own clock and attached to the clip it produces. Clips get quick tags (Good, Bad, Hook, B-roll, Retake), notes, and shoots with folder paths. |
 | Media | Camera and local library, filters, search, tags, Group by shoot, downloads, sharing, Frame.io upload |
@@ -76,7 +76,8 @@ Anything you see on screen has to be proven on a physical device before it count
 | `E` | Exposure | `K` | Moves |
 | `J` | Gestures on / off | `Y` | Hand view |
 | `Tab` | Settings | `H` | Hide the chrome |
-| `F11` | Fullscreen | `Esc` | Close a sheet, then the viewfinder |
+| `D` | Reference: save one, then show or hide it | `F11` | Fullscreen |
+| `Esc` | Close a sheet, then the viewfinder | | |
 
 ## Pocket Monitor and DJI Mimo
 
