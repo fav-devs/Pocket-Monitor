@@ -635,6 +635,14 @@ export class NikonCameraSession implements CameraSession {
     startTracking: this.unsupported,
     stopTracking: async () => undefined,
     setAudio: this.unsupported,
+    /** The Multiview jam: Rec Run / Free Run, then the origin (OpenCine 0c0308d1). */
+    setTimecode: async ({ mode, origin }) => {
+      if (!this.nikonBody) return this.unsupported();
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const origin_ = `${pad(origin.hours)}:${pad(origin.minutes)}:${pad(origin.seconds)}:${pad(origin.frames)}`;
+      const done = await this.nikonBody.jamTimecode(mode === 'freeRun' ? 'Free Run' : 'Rec Run', origin_);
+      if (!done) throw new Error('The camera refused the timecode.');
+    },
   };
 
   /** The body's own settings and runs while a Nikon is connected (wave 2 port). */
