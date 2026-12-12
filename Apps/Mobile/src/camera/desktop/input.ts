@@ -197,7 +197,9 @@ export type DesktopKeyAction =
   /** `N`, `U`, `O` (additive): the LEVEL, EV and GUIDES assists. */
   | 'toggle-level'
   | 'toggle-ev-meter'
-  | 'toggle-guides';
+  | 'toggle-guides'
+  /** `D` (additive): the continuity reference — take one, then show or hide it. */
+  | 'toggle-reference';
 
 /** One key event to Rust. Resolves with the web's part, if any. */
 export async function controlKey(key: string, down: boolean, repeat = false): Promise<DesktopKeyAction | null> {

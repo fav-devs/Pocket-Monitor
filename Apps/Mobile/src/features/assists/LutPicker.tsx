@@ -12,6 +12,8 @@ import { deleteCustomLut, pickAndImportCube, useLutVersion } from '@/features/pi
 import { resolveLut, useAssists, useSourceTransfer, type LutSelection } from '@/state/assists';
 import { useDesktopLuts } from '@/features/picture/desktop/luts';
 import { MenuLead, MenuTabs, Note, ValueRow } from './menuKit';
+import { SPLIT_CENTERED, SPLIT_RANGE } from '@/core/monitor/lutSplit';
+import { useLutSplit } from '@/state/lutSplit';
 
 const TRANSFORMS: { sel: LutSelection; title: string; short: string; curve: MonitorTransfer }[] = [
   { sel: 'transform:dlogm', title: 'D-Log M → Rec.709', short: 'D-Log M → 709', curve: 'dlogm' },
@@ -57,6 +59,10 @@ export function LutPicker() {
   const styles = useThemedStyles(createStyles);
   const lut = useAssists((s) => s.options.lut);
   const lutOn = useAssists((s) => s.on.LUT);
+  const splitMode = useLutSplit((s) => s.mode);
+  const splitAt = useLutSplit((s) => s.at);
+  const setSplitMode = useLutSplit((s) => s.setMode);
+  const setSplitAt = useLutSplit((s) => s.setAt);
   const set = useAssists((s) => s.setOption);
   const setOn = useAssists((s) => s.setOn);
   const { transfer } = useSourceTransfer();
@@ -141,15 +147,27 @@ export function LutPicker() {
         ) : null}
       </SheetScrollView>
       <View style={styles.footer}>
-        {desktop ? (
-          <MenuTabs
-            tabs={[
-              { id: 'off', label: 'Full' },
-              { id: 'across', label: 'Top half' },
-              { id: 'down', label: 'Right half' },
-            ]}
-            selected={desktop.split}
-            onSelect={desktop.setSplit}
+        <MenuTabs
+          tabs={[
+            { id: 'off', label: 'Full' },
+            { id: 'across', label: 'Split top' },
+            { id: 'down', label: 'Split right' },
+          ]}
+          selected={splitMode}
+          onSelect={setSplitMode}
+        />
+        {splitMode !== 'off' ? (
+          <Slider
+            label="Divider"
+            value={Math.round(splitAt * 100)}
+            min={Math.round(SPLIT_RANGE.min * 100)}
+            max={Math.round(SPLIT_RANGE.max * 100)}
+            step={1}
+            tone="primary"
+            resetValue={Math.round(SPLIT_CENTERED * 100)}
+            format={(v) => `${Math.round(v)}%`}
+            onChange={(v) => setSplitAt(v / 100)}
+            onEnd={(v) => setSplitAt(v / 100)}
           />
         ) : null}
         <Slider label="Intensity" value={Math.round(lut.intensity * 100)} min={0} max={100} step={5} tone="primary" resetValue={100} format={(v) => `${Math.round(v)}%`} onChange={intensity} onEnd={intensity} />

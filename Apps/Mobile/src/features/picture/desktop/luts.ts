@@ -1,10 +1,12 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState } from 'react';
 import { isTauri } from '@/camera/desktop/tauri';
 import { invoke } from '@/camera/desktop/tauri';
 import { lutList, lutLoad, lutSelect, type DesktopLutList } from '@/camera/desktop/picture';
 import { formatCube } from '@/core/media';
 import { ensureLut } from '@/features/picture/lutLibrary';
 import { useAssists, type CustomLutEntry, type LutSelection } from '@/state/assists';
+import { useLutSplit } from '@/state/lutSplit';
+import type { LutSplitMode } from '@/core/monitor/lutSplit';
 import { isDesktopFileLut, mergeFolder } from './lutFolder';
 
 export { isDesktopFileLut, mergeFolder } from './lutFolder';
@@ -92,23 +94,17 @@ export async function ensureDesktopLut(lutId: string | null): Promise<void> {
   }
 }
 
-/** The LUT 50/50 split (a desktop extra on `PictureEffects`): off, graded top half, graded right half. */
-export type DesktopSplit = 'off' | 'across' | 'down';
-let split: DesktopSplit = 'off';
-const splitListeners = new Set<() => void>();
+/**
+ * The LUT split (a desktop extra on `PictureEffects`): off, graded top (`across`), graded right
+ * (`down`). Kept in `useLutSplit` with the divider's place (`splitAt`), which phones and the
+ * browser share.
+ */
+export type DesktopSplit = LutSplitMode;
 export function setDesktopSplit(next: DesktopSplit) {
-  split = next;
-  for (const l of splitListeners) l();
+  useLutSplit.getState().setMode(next);
 }
 export function useDesktopSplit(): DesktopSplit {
-  return useSyncExternalStore(
-    (cb) => {
-      splitListeners.add(cb);
-      return () => splitListeners.delete(cb);
-    },
-    () => split,
-    () => 'off',
-  );
+  return useLutSplit((s) => s.mode);
 }
 
 export interface DesktopLuts {

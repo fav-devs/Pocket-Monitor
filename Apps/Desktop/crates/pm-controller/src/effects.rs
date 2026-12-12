@@ -106,10 +106,14 @@ pub struct PictureEffects {
     pub lut_exposure_stops: Option<f32>,
     #[serde(default)]
     pub mirror_vertical: Option<bool>,
-    /// Desktop extra: the LUT 50/50 split, `'across'` (graded top half) or `'down'`
-    /// (graded right half). Absent or null is off.
+    /// Desktop extra: the LUT split, `'across'` (graded top part) or `'down'`
+    /// (graded right part). Absent or null is off.
     #[serde(default)]
     pub split: Option<String>,
+    /// Where the split divider sits, 0.05..0.95 from the top (`across`) or the left
+    /// (`down`). Absent is the centre.
+    #[serde(default)]
+    pub split_at: Option<f32>,
 }
 
 impl Default for PictureEffects {
@@ -129,6 +133,7 @@ impl Default for PictureEffects {
             lut_exposure_stops: None,
             mirror_vertical: None,
             split: None,
+            split_at: None,
         }
     }
 }
@@ -443,6 +448,8 @@ pub fn feed_state(effects: &PictureEffects, body: ColorAxis) -> FeedState {
             upscale: false,
             split,
             split_vertical,
+            // Zero is the centre (`GradeOptions::split_boundary`).
+            split_at: finite_or(effects.split_at, 0.0),
             zebra,
             peaking,
             false_color: false_color.is_some(),
@@ -563,6 +570,10 @@ mod tests {
         assert!((state.look.desqueeze.factor - 1.33).abs() < 1e-6);
         assert!(state.look.desqueeze.vertical);
         assert!(state.grade.split && state.grade.split_vertical);
+        assert!(
+            (state.grade.split_boundary() - 0.5).abs() < 1e-6,
+            "no splitAt: centred"
+        );
         // The body says Rec.709; the signal is D-Log, so the thresholds go on D-Log's axis.
         assert_eq!(state.axis.transfer(), Transfer::DLog);
     }
@@ -689,5 +700,20 @@ mod tests {
             LutSource::File("Kodak.cube".to_string())
         );
         assert_eq!(lut_source(Some("custom:file:..")).0, LutSource::Off);
+    }
+
+    #[test]
+    fn the_split_divider_moves_and_stays_on_the_picture() {
+        let at = |json: &str| feed_state(&parse(json), ColorAxis::default()).grade;
+        let moved = at(r#"{"split":"across","splitAt":0.3}"#);
+        assert!(moved.split && !moved.split_vertical);
+        assert!((moved.split_boundary() - 0.3).abs() < 1e-6);
+        assert!((at(r#"{"split":"down","splitAt":2}"#).split_boundary() - 0.95).abs() < 1e-6);
+        assert!((at(r#"{"split":"down","splitAt":0.01}"#).split_boundary() - 0.05).abs() < 1e-6);
+        assert_eq!(
+            at(r#"{"splitAt":0.3}"#).split_boundary(),
+            0.0,
+            "off: no boundary"
+        );
     }
 }

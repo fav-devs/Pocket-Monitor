@@ -18,7 +18,7 @@ const SWALLOW = new Set([' ', 'Tab', 'F11', ...ARROWS]);
 const DESKTOP_KEYS = new Set([
   ' ', 'Escape', 'Tab', 'F11', ...ARROWS,
   'r', 't', 's', 'c', '+', '=', '-', '_', '0', 'f', 'v', 'g', 'x', '[', ']', 'h', 'e', 'k', 'a', 'z', 'p', 'l', 'm', 'i',
-  'j', 'y', '1', '2', '3', '4', '5', '6', 'b', 'n', 'u', 'o',
+  'j', 'y', '1', '2', '3', '4', '5', '6', 'b', 'n', 'u', 'o', 'd',
 ]);
 
 export function isDesktopKey(key: string): boolean {
@@ -94,6 +94,9 @@ export function runDesktopKeyAction(action: DesktopKeyAction, a: LiveInputAction
       break;
     case 'toggle-guides':
       a.toggleAssist('guides');
+      break;
+    case 'toggle-reference':
+      a.toggleReference?.();
       break;
   }
 }

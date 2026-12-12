@@ -84,6 +84,9 @@ pub enum UiAction {
     ToggleEvMeter,
     /// `O`: frame lines and safe areas (the GUIDES assist).
     ToggleGuides,
+    /// `D`: the continuity reference: the first press takes one, later presses show or hide
+    /// it. The web keeps the reference.
+    ToggleReference,
 }
 
 /// Where a key goes.
@@ -126,6 +129,7 @@ pub fn route(key: DesktopKey) -> Option<Route> {
             'n' => Route::Ui(UiAction::ToggleLevel),
             'u' => Route::Ui(UiAction::ToggleEvMeter),
             'o' => Route::Ui(UiAction::ToggleGuides),
+            'd' => Route::Ui(UiAction::ToggleReference),
             'v' => Route::GimbalCycle,
             'r' | 't' | 'c' | 'f' | 'x' | '[' | ']' | '0' | '=' | '+' | '-' | '_' | '1'..='6' => {
                 Route::Input(Key::Char(c.to_ascii_lowercase()))
@@ -176,6 +180,7 @@ pub const KEY_HELP: &[(&str, &str)] = &[
     ("Z P L I", "Zebra · Peaking · Cube · Mirror"),
     ("N U O", "Level · EV meter · Guides"),
     ("B", "Lock the focus box"),
+    ("D", "Reference"),
     ("J", "Gestures on / off"),
     ("Y", "Hand view"),
     ("F11", "Fullscreen"),
@@ -237,6 +242,7 @@ mod tests {
             "n",
             "u",
             "o",
+            "d",
         ] {
             assert!(routed(name).is_some(), "{name:?} does nothing");
         }
@@ -297,6 +303,17 @@ mod tests {
             "toggle-ev-meter"
         );
         assert!(KEY_HELP.iter().any(|(key, _)| *key == "B"));
+    }
+
+    #[test]
+    fn d_takes_or_shows_the_reference() {
+        assert_eq!(routed("d"), Some(Route::Ui(UiAction::ToggleReference)));
+        assert_eq!(routed("D"), Some(Route::Ui(UiAction::ToggleReference)));
+        assert_eq!(
+            serde_json::to_value(UiAction::ToggleReference).unwrap(),
+            "toggle-reference"
+        );
+        assert!(KEY_HELP.iter().any(|(key, _)| *key == "D"));
     }
 
     #[test]

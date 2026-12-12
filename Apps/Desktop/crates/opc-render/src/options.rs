@@ -143,6 +143,10 @@ pub struct GradeOptions {
     pub split: bool,
     /// Split down the middle rather than across it.
     pub split_vertical: bool,
+    /// Where the split boundary sits, as a fraction of the picture: from the left for a
+    /// vertical split, from the top otherwise. Zero (the default) or anything not finite is
+    /// the centre; the rest is held to 0.05..=0.95.
+    pub split_at: f32,
     pub zebra: Option<Zebra>,
     pub peaking: Option<Peaking>,
     /// Paint the false-colour cubes the renderer was last given.
@@ -152,6 +156,17 @@ pub struct GradeOptions {
 impl GradeOptions {
     pub(crate) fn peaking_on(&self) -> bool {
         self.peaking.is_some()
+    }
+
+    /// The split boundary the feed shader reads, or `0.0` when the picture is not split.
+    pub fn split_boundary(&self) -> f32 {
+        if !self.split {
+            return 0.0;
+        }
+        if !self.split_at.is_finite() || self.split_at <= 0.0 {
+            return 0.5;
+        }
+        self.split_at.clamp(0.05, 0.95)
     }
 }
 

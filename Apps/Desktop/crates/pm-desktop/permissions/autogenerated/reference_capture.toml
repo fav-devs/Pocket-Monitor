@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-reference-capture"
+description = "Enables the reference_capture command without any pre-configured scope."
+commands.allow = ["reference_capture"]
+
+[[permission]]
+identifier = "deny-reference-capture"
+description = "Denies the reference_capture command without any pre-configured scope."
+commands.deny = ["reference_capture"]

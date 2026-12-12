@@ -204,8 +204,9 @@ void main() {
         int curve = int(look.curve.x + 0.5);
         signal = encode3(linearize3(signal, curve) * exp2(look.curve.z), curve);
     }
-    bool graded = pc.splitOn < 0.5
-        || (pc.splitVertical > 0.5 ? uv.x >= 0.5 : uv.y < 0.5);
+    // splitOn is the boundary (0.05..0.95), or 0 when the picture is not split.
+    bool graded = pc.splitOn <= 0.0
+        || (pc.splitVertical > 0.5 ? uv.x >= pc.splitOn : uv.y < pc.splitOn);
     vec3 color = displaySource;
     if (graded) {
         color = look.tone.w > 0.5 ? displayTransform(signal) : signal;

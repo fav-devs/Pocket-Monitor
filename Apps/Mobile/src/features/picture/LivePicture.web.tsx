@@ -9,6 +9,11 @@ import { demoExposureGain, demoSceneFor, pictureAspect, pictureRect, sameRect, t
 import { WebPictureRenderer } from './web/WebPictureRenderer';
 import { isTauri } from '@/camera/desktop/tauri';
 import { DesktopPictureHole } from './desktop/DesktopPictureHole';
+import { registerCleanCapture } from './web/cleanCapture';
+import { LutSplitPicture } from './LutSplit';
+import { useLutSplit } from '@/state/lutSplit';
+import { fitEdge } from '@/core/reference';
+import { defaultPictureEffects } from '@modules/pocket-native/src/types';
 
 export type { LivePictureProps } from './LivePicture.shared';
 
@@ -19,7 +24,40 @@ export type { LivePictureProps } from './LivePicture.shared';
  */
 export default function LivePicture(props: LivePictureProps) {
   if (props.source.kind === 'desktop' && isTauri()) return <DesktopPictureHole {...props} />;
-  return <WebLivePicture {...props} />;
+  return <SplitWebLivePicture {...props} />;
+}
+
+/**
+ * The LUT split in the browser (the live view's own picture only): a second renderer draws the
+ * picture without the look over the ungraded side. The desktop app's shader does it natively.
+ */
+function SplitWebLivePicture(props: LivePictureProps) {
+  const split = useLutSplit((s) => s.mode) !== 'off' && (props.context ?? 'live') === 'live' && props.publishSamples !== false;
+  const derived = usePictureEffects(props.context ?? 'live');
+  const effects = props.effects ?? derived;
+  const [rect, setRect] = useState<LayoutRectangle | null>(null);
+  const report = props.onPictureRect;
+  if (!split) return <WebLivePicture {...props} />;
+  return (
+    <LutSplitPicture
+      effects={effects}
+      rect={rect ?? { x: 0, y: 0, width: 0, height: 0 }}
+      render={(fx, main) =>
+        main ? (
+          <WebLivePicture
+            {...props}
+            effects={fx}
+            onPictureRect={(r) => {
+              setRect(r);
+              report?.(r);
+            }}
+          />
+        ) : (
+          <WebLivePicture {...props} effects={fx} publishSamples={false} onPictureRect={undefined} />
+        )
+      }
+    />
+  );
 }
 
 /** WebGL2 demo camera + the monitor effects shader. */
@@ -91,7 +129,30 @@ function WebLivePicture({ source, resizeMode = 'fit', onPictureRect, effects: ov
       }
     };
     raf = requestAnimationFrame(frame);
+    // The continuity reference: the same scene at the same moment, drawn clean (no look, LUT or
+    // assist) on a canvas of its own, only when the operator asks for one.
+    const unregister = live.current.publishSamples
+      ? registerCleanCapture(live.current.context, (maxEdge) => {
+          const s = live.current;
+          const aspect = canvas.clientWidth > 0 && canvas.clientHeight > 0 ? canvas.clientWidth / canvas.clientHeight : 16 / 9;
+          if (!s.scene) return null;
+          const size = fitEdge(maxEdge, maxEdge / aspect, maxEdge);
+          const still = document.createElement('canvas');
+          still.width = size.width;
+          still.height = size.height;
+          const clean = new WebPictureRenderer(still);
+          try {
+            const effects = { ...defaultPictureEffects, signal: s.effects.signal ?? s.effects.sourceColor, clipByte: s.effects.clipByte };
+            clean.render((performance.now() - start) / 1000, { scene: s.scene, effects, gain: s.gain, dpr: 1 }, null, size.width, size.height);
+            return { url: still.toDataURL('image/jpeg', 0.9), width: size.width, height: size.height, aspect };
+          } finally {
+            clean.dispose();
+            (still.getContext('webgl2')?.getExtension('WEBGL_lose_context') as { loseContext(): void } | null)?.loseContext();
+          }
+        })
+      : () => {};
     return () => {
+      unregister();
       cancelAnimationFrame(raf);
       canvas.removeEventListener('webglcontextlost', onLost);
       renderer.dispose();

@@ -9,6 +9,8 @@ import { SAMPLE_HEIGHT, SAMPLE_INTERVAL_MS, SAMPLE_WIDTH, clearFrameSample, publ
 import { useEnsureLut } from './lutLibrary';
 import { JpegPicture } from './JpegPicture';
 import { demoSceneFor, pictureAspect, pictureRect, sameRect, type LivePictureProps } from './LivePicture.shared';
+import { LutSplitPicture } from './LutSplit';
+import { useLutSplit } from '@/state/lutSplit';
 
 export type { LivePictureProps } from './LivePicture.shared';
 
@@ -38,6 +40,8 @@ function DecodedLivePicture({ source, resizeMode = 'fit', onPictureRect, effects
   // display with the screen off (the relay host does its own work natively).
   const allowed = usePictureAllowed();
   const wantsSample = useSampleDemandValue() && publishSamples && allowed;
+  // The LUT split: the live view's own picture only (not Multiview's other tiles, not playback).
+  const split = useLutSplit((s) => s.mode) !== 'off' && context === 'live' && publishSamples;
 
   useEffect(() => {
     if (size.width <= 0 || sameRect(lastRect.current, rect)) return;
@@ -76,13 +80,23 @@ function DecodedLivePicture({ source, resizeMode = 'fit', onPictureRect, effects
   return (
     <View style={{ flex: 1, backgroundColor: '#000', overflow: 'hidden' }} onLayout={onLayout} pointerEvents="none">
       {source.kind !== 'none' && allowed ? (
-        <PocketVideoView
-          style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }}
-          sessionId={sessionId}
-          demoScene={scene}
-          effects={effects}
-          resizeMode={resizeMode}
-        />
+        split ? (
+          <LutSplitPicture
+            effects={effects}
+            rect={rect}
+            render={(fx) => (
+              <PocketVideoView style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} sessionId={sessionId} demoScene={scene} effects={fx} resizeMode={resizeMode} />
+            )}
+          />
+        ) : (
+          <PocketVideoView
+            style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }}
+            sessionId={sessionId}
+            demoScene={scene}
+            effects={effects}
+            resizeMode={resizeMode}
+          />
+        )
       ) : null}
     </View>
   );

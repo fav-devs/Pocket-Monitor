@@ -16,6 +16,7 @@ const KEY_ZOOM_RATE = 0.6;
  * +/- zoom · 0 wide · F selfie flip · V cycle gimbal mode · X stop tracking ·
  * [ / ] step resolution / frame rate · G gallery · M marker (while recording) ·
  * Z P L I zebra/peaking/cube/mirror · N U O level/EV meter/guides · B focus box lock ·
+ * D reference (take one, then show or hide it) ·
  * H hide chrome · Esc close the viewfinder.
  *
  * Inside the desktop app the keys are the desktop viewfinder's superset instead (§1.R of
@@ -147,6 +148,10 @@ export function useKeyboardShortcuts(actions: LiveInputActions, enabled: boolean
         case 'b':
         case 'B':
           a.toggleFocusLock?.();
+          break;
+        case 'd':
+        case 'D':
+          a.toggleReference?.();
           break;
         case 'h':
         case 'H':

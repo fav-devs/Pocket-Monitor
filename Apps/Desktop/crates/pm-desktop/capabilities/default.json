@@ -52,6 +52,7 @@
     "allow-lut-auto",
     "allow-scopes-configure",
     "allow-still-capture",
+    "allow-reference-capture",
     "allow-window-fullscreen",
     "allow-control-key",
     "allow-control-keys",

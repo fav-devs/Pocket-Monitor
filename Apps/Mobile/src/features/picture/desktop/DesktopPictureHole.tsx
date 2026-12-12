@@ -7,6 +7,8 @@ import { useAssists, usePictureEffects } from '@/state/assists';
 import { pictureAspect, pictureRect, sameRect, type LivePictureProps } from '../LivePicture.shared';
 import { punchThrough, type DesktopFit } from './hole';
 import { ensureDesktopLut, useDesktopAutoLut, useDesktopSplit } from './luts';
+import { useLutSplit } from '@/state/lutSplit';
+import { splitShaderValue } from '@/core/monitor/lutSplit';
 
 /**
  * The live picture inside the desktop app. The picture itself is Vulkan, presented by the Rust
@@ -47,8 +49,9 @@ export function DesktopPictureHole({ resizeMode = 'fit', onPictureRect, effects:
   // Effects go to the shader only when they change, never per frame. The desktop's LUT split
   // rides along as an extra field while a look is on.
   const split = useDesktopSplit();
+  const splitAt = useLutSplit((s) => s.at);
   const graded = effects.lutId != null || effects.sourceColor !== 'rec709';
-  const effectsKey = JSON.stringify(split !== 'off' && graded ? { ...effects, split } : effects);
+  const effectsKey = JSON.stringify(split !== 'off' && graded ? { ...effects, split, splitAt: splitShaderValue(split, splitAt) } : effects);
   useEffect(() => {
     invoke('picture_set_effects', { effects: JSON.parse(effectsKey) }).catch(() => {});
   }, [effectsKey]);

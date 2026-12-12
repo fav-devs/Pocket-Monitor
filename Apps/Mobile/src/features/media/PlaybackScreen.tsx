@@ -80,6 +80,7 @@ import { PlaybackInspector } from './PlaybackInspector';
 import { PlaybackFilmstrip, stripClock, usePlaybackFrames } from './PlaybackFilmstrip';
 import { usePlaybackEngine } from './usePlaybackEngine';
 import { useDesktopPlayback } from './desktop/useDesktopPlayback';
+import { PlaybackReferenceWell } from '@/features/reference/PlaybackReference';
 import { CompareLine, CropGestureLayer, EditedPicture } from './edit/EditedPicture';
 import { AspectBody, EditorChrome, FaceBody, FilterBody, RotateBody, TOOL_TITLES, TrimBody, VolumeBody } from './edit/EditorPanels';
 import { ExportSheet, LutHubSheet, PresetSheet } from './edit/EditSheets';
@@ -685,6 +686,15 @@ export default function PlaybackScreen() {
     ),
     hide: <ToolWell key="hide" icon={ViewOffSlashIcon} label="Hide playback controls" caption="Clean" onPress={() => setChrome(false)} />,
     still: desktop ? <ToolWell key="still" icon={Camera01Icon} label="Screenshot (S)" caption="Still" onPress={takeStill} /> : null,
+    // The paused frame as the live view's continuity reference.
+    reference: (
+      <PlaybackReferenceWell
+        key="reference"
+        input={{ engine: engine.kind, uri: engine.kind === 'video' ? uri : null, seconds: engine.position, aspect: source.width / source.height }}
+        playing={engine.playing}
+        notice={lib.showNotice}
+      />
+    ),
   };
   const editWells = editable
     ? EDIT_TOOLS.map(({ tool: t, icon }) => (
@@ -692,7 +702,7 @@ export default function PlaybackScreen() {
       ))
     : [];
   const playbackWells = isVideo
-    ? [tool_.markers, tool_.assists, tool_.conform, tool_.sound, tool_.loop, tool_.still, tool_.rate, tool_.hide]
+    ? [tool_.markers, tool_.assists, tool_.conform, tool_.sound, tool_.loop, tool_.still, tool_.reference, tool_.rate, tool_.hide]
     : [tool_.still, tool_.rate, tool_.hide];
   const toolRow = (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.toolRow} style={styles.toolScroll}>

@@ -30,6 +30,8 @@ export interface LiveInputActions {
   /** Optional (additive). Lock or unlock the focus box where it is (desktop `B`). */
   toggleFocusLock?: () => void;
   toggleChrome: () => void;
+  /** Optional (additive). REF's tap: take a reference, or show or hide it (desktop and browser `D`). */
+  toggleReference?: () => void;
   closeViewfinder: () => void;
   notice: (message: string, tone?: 'info' | 'warning' | 'error' | 'success') => void;
 }

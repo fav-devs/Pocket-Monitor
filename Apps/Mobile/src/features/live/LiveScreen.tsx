@@ -79,6 +79,9 @@ import { WIDE_LAYOUT_MIN_WIDTH } from '@/constants/wide';
 import { addMarker } from '@/features/markers/capture';
 import { MarkerButton, MarkerToast } from '@/features/markers/LiveMarker';
 import { currentTake, useClipMeta } from '@/state/clipMeta';
+import { ReferenceButton, ReferenceDividerHandle, ReferenceInspector, ReferenceOverlay, useLiveReference, useReferencePanelExclusion } from '@/features/reference/LiveReference';
+import { LutSplitHandle } from '@/features/picture/LutSplit';
+import { useReference } from '@/state/reference';
 
 const ASPECT: Record<string, number> = { '16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1, '4:3': 4 / 3, '3:2': 3 / 2 };
 
@@ -234,6 +237,12 @@ export default function LiveScreen() {
       stick: { rect: layout.stick },
       runPill: { rect: rect(layout.stage.x, belowStatus, layout.stage.width, 44), v: 'start' },
       marker: { rect: layout.marker, h: 'start', v: 'start' },
+      // REF (the continuity reference): beside the Marker spot, under it in landscape.
+      reference: {
+        rect: layout.portrait ? rect(maxX(layout.marker) + 8, layout.marker.y, 44, 44) : rect(layout.marker.x, maxY(layout.marker) + 8, 44, 44),
+        h: 'start',
+        v: 'start',
+      },
       // Go live / LIVE: top centre, clear of status, REC and the assists along the picture's edges.
       liveStream: {
         rect: rect(
@@ -289,6 +298,8 @@ export default function LiveScreen() {
   );
   const pictureRef = useRef(pictureRect);
   pictureRef.current = pictureRect;
+  const reference = useLiveReference(pictureRect);
+  useReferencePanelExclusion();
 
   // Stick mapping: expo throw, tilt invert, picture-relative pan (selfie XOR mirror), Direction Lock.
   const getMapping = useCallback((): StickMapping => {
@@ -408,6 +419,7 @@ export default function LiveScreen() {
         toggleFocusLock();
         stableNotice(useLiveUi.getState().focusLocked ? 'Focus box locked' : 'Focus box unlocked');
       },
+      toggleReference: () => reference.tap(),
       toggleChrome: () => {
         const s = useLiveUi.getState();
         s.set({ disp: s.disp === 'live' ? 'clean' : 'live', captureSheet: null, zoomDialOpen: false });
@@ -415,6 +427,10 @@ export default function LiveScreen() {
       closeViewfinder: () => {
         if (useLayoutEditor.getState().editing) {
           useLayoutEditor.getState().end();
+          return;
+        }
+        if (useReference.getState().inspectorOpen) {
+          useReference.getState().setInspector(false);
           return;
         }
         const s = useLiveUi.getState();
@@ -426,7 +442,7 @@ export default function LiveScreen() {
       },
       notice: stableNotice,
     }),
-    [record, session, router, exit, stableNotice],
+    [record, session, router, exit, stableNotice, reference],
   );
 
   useKeyboardShortcuts(actions, live);
@@ -437,6 +453,10 @@ export default function LiveScreen() {
     () => ({
       onTap: (pt: PicturePoint) => {
         // Mimo: a tap on the picture while a panel is open closes the panel.
+        if (useReference.getState().inspectorOpen) {
+          useReference.getState().setInspector(false);
+          return;
+        }
         const u = useLiveUi.getState();
         if (u.captureSheet || u.gimbalPanel === 'sheet') {
           u.set({ captureSheet: null, gimbalPanel: 'none', zoomDialOpen: false });
@@ -500,9 +520,14 @@ export default function LiveScreen() {
       <View pointerEvents="none" style={[rectStyle(layout.picture), { backgroundColor: colors.preview, overflow: 'hidden' }]}>
         <LivePicture source={session.video} resizeMode={prefs.pictureFit} onPictureRect={setDrawn} />
       </View>
+      {/* The continuity reference over the picture (display only). */}
+      <ReferenceOverlay clip={layout.picture} picture={pictureRect} />
 
       {/* Feed touches sit above the picture and under the chrome. */}
       <FeedGestureWell picture={pictureRect} enabled={live && !locked && !editing} handlers={feedHandlers} />
+      {/* Split dividers: only their 44 pt bands sit over the feed touches. */}
+      <LutSplitHandle clip={layout.picture} picture={pictureRect} enabled={live && !locked && !editing} />
+      <ReferenceDividerHandle clip={layout.picture} picture={pictureRect} enabled={live && !locked && !editing} />
       <MonitorTrackingOverlay picture={pictureRect} focusBox={false} />
       {desktopCameraEnabled || gesturesAvailable() ? (
         <>
@@ -575,6 +600,9 @@ export default function LiveScreen() {
             ) : null}
             <MovableItem id="status" layout={movable} label="Status">
               <CameraStatusCluster />
+            </MovableItem>
+            <MovableItem id="reference" layout={movable} label="Reference">
+              <ReferenceButton controller={reference} ghost={editing} />
             </MovableItem>
             <MovableItem id="liveStream" layout={movable} label="Live stream">
               <LiveStreamControl />
@@ -665,6 +693,7 @@ export default function LiveScreen() {
       ) : null}
       {prompt && !editing ? <EditLayoutPrompt point={prompt} bounds={{ width: w, height: h }} onClose={closePrompt} /> : null}
       <LiveSheetHost layout={layout} chromeShown={chromeShown} notice={stableNotice} onOpenSettings={() => router.push('/settings')} />
+      <ReferenceInspector placement={layout.sheet} controller={reference} shown={chromeShown && !editing} />
       {/* iOS: Live Activity, Picture in Picture, record control, grace task. Not on web / Android. */}
       {hasBackgroundFeatures ? <BackgroundMonitor onDisconnect={exit} /> : null}
 

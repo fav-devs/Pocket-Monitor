@@ -37,6 +37,7 @@ mod picture;
 mod player;
 mod pointer;
 mod prefs;
+mod reference;
 mod relay;
 mod scopes;
 mod sharing;
@@ -296,6 +297,7 @@ fn main() {
             luts::lut_auto,
             scopes::scopes_configure,
             stills::still_capture,
+            reference::reference_capture,
             window_fullscreen,
             keys::control_key,
             keys::control_keys,

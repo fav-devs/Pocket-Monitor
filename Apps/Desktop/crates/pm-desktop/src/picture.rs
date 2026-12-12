@@ -78,6 +78,8 @@ enum RenderMsg {
     LutReady,
     /// `still_capture`: the graded frame at its source raster, back to the command.
     Still(mpsc::Sender<Result<Rgba, String>>),
+    /// `reference_capture`: the clean frame (no cube, assist or flip), fitted to an edge.
+    Reference(u32, mpsc::Sender<Result<Rgba, String>>),
     /// Drop the picture (decoder rebuilt, link replaced): black until the next one.
     Clear,
     Stop,
@@ -220,6 +222,11 @@ impl PictureHub {
     /// Asks the render thread for a still; the pixels (or why not) come back on `reply`.
     pub fn still(&self, reply: mpsc::Sender<Result<Rgba, String>>) {
         self.post(RenderMsg::Still(reply));
+    }
+
+    /// The clean frame for a continuity reference, its long edge at most `edge`.
+    pub fn reference(&self, edge: u32, reply: mpsc::Sender<Result<Rgba, String>>) {
+        self.post(RenderMsg::Reference(edge, reply));
     }
 
     fn stop(&self) {
@@ -513,6 +520,31 @@ impl Render {
             .render_picture(&picture.picture(), size, self.feed.grade)
             .map_err(|error| error.to_string())
     }
+
+    /// The frame as the camera sends it: desqueezed, but with no display transform, cube,
+    /// input exposure, mono, flip or assist, its long edge at most `edge`. The look is
+    /// swapped for this one render and put back.
+    fn reference(&mut self, picture: Option<&OwnedPicture>, edge: u32) -> Result<Rgba, String> {
+        let picture = picture.ok_or_else(|| "There is no picture yet.".to_string())?;
+        let shown = self
+            .feed
+            .look
+            .desqueeze
+            .display_size((picture.width, picture.height));
+        let size = crate::reference::fit_edge(shown, edge);
+        let look = self.renderer.look();
+        self.renderer.set_look(crate::reference::clean_look(look));
+        let grade = opc_render::GradeOptions {
+            upscale: self.feed.grade.upscale,
+            ..opc_render::GradeOptions::default()
+        };
+        let rendered = self
+            .renderer
+            .render_picture(&picture.picture(), size, grade)
+            .map_err(|error| error.to_string());
+        self.renderer.set_look(look);
+        rendered
+    }
 }
 
 fn render_loop(renderer: FeedRenderer, hub: Arc<PictureHub>, app: &AppHandle, size: (u32, u32)) {
@@ -617,6 +649,9 @@ fn render_loop(renderer: FeedRenderer, hub: Arc<PictureHub>, app: &AppHandle, si
                 }
                 RenderMsg::Still(reply) => {
                     let _ = reply.send(render.still(latest.as_deref()));
+                }
+                RenderMsg::Reference(edge, reply) => {
+                    let _ = reply.send(render.reference(latest.as_deref(), edge));
                 }
                 RenderMsg::Clear => {
                     latest = None;

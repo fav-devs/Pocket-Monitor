@@ -1641,7 +1641,8 @@ fn feed_constants(
         out[6] = cubes.false_color as f32;
         out[7] = 1.0;
     }
-    out[8] = f32::from(u8::from(options.split));
+    // The boundary itself, 0 when off: the shader grades everything then.
+    out[8] = options.split_boundary();
     out[9] = f32::from(u8::from(options.split_vertical));
     out[15] = f32::from(u8::from(options.upscale));
     out[16] = f32::from(u8::from(options.mirror));

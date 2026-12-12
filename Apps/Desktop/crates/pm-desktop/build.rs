@@ -50,6 +50,7 @@ const APP_COMMANDS: &[&str] = &[
     "lut_auto",
     "scopes_configure",
     "still_capture",
+    "reference_capture",
     "window_fullscreen",
     "control_key",
     "control_keys",
