@@ -178,6 +178,38 @@ The owner asked for these three items to be built. Each row says what was there 
   `fbf9d4d8`, `ab80fddb`, `afa49d25` and `ce439552` refusal notices, `0f2eee22` false colour and
   zebra, `00d623ef` recording border, `c401d6dc` and `7fbbc54f` focus panel, `ba3d34de` hooks.
 
+### Nikon
+
+Behaviour and rules ported into `Apps/Mobile/src/core/nikon` with upstream's vectors
+(`fixtures/*.tsv`), not upstream's SwiftUI or Compose views. What is built per platform and the
+device checklist are in [`camera-integrations.md`](camera-integrations.md#wave-2-the-bodys-own-settings-opencine-cb2c865309ac86b4).
+None of it has run on a camera.
+
+| Area | Upstream | Status | Ours |
+| --- | --- | --- | --- |
+| Shared notices: refused changes, greyed controls, why a camera will not record, notice severity, toggled two-value settings | OpenCine `ab80fddb`, `afa49d25`, `e20d1ad1`, `b53a44ad` | **Built (generic).** `src/core/cameras/notices.ts` with upstream's control and record notice vectors; any camera can use it. | `04bc485` |
+| Greyed control shows why; REC reason and notice colour | OpenCine `ce439552`, `fbf9d4d8` | **Partly built.** Greyed body rows carry their reason as a hint line under them (ours: no tap needed); the record block shows as a warning in the Camera tab and a notice. REC itself is not dimmed. | `3d5a7d8` |
+| Older Z bodies, the Z5IIC, version 1.0 header | OpenCine `f48c820b` | **Built.** Body tokens, USB marks, gen-1 operation fallback, the 512-byte header at its own offsets. | `04bc485` |
+| Lens line, lens ID swap | OpenCine `0fbe06f5`, `785d721a` | **Built.** Camera tab Lens row; a swap gives one notice. | `04bc485`, `3d5a7d8` |
+| Focus pull PULL/SEQ, owner-bound focus rack | OpenCine `2a948ef0`, `8bf4c8b2`, `71bd3bdd` | **Built.** Camera › Focus tools; marks come from the last focus point (ours) rather than a marking mode. `057043dc` and `dc068b64` (removed diagnostics, docs spacing) need nothing. | `04bc485`, `3d5a7d8` |
+| Focus stacking and the body's focus shift | OpenCine `88308547` | **Built.** Camera › Stack & interval. | `04bc485`, `3d5a7d8` |
+| Focus punch, power zoom, Hi-Res Zoom | OpenCine `0791da4e`, `59ad40d1` | **Built.** Punch row, exit before a take; `zoomBy` drives a power-zoom lens. | `04bc485`, `3d5a7d8` |
+| Interval sequences with Bulb and Time | OpenCine `6977d92c` | **Built; Bulb/Time held to the demo** until a body proves the open/close pair. | `04bc485`, `3d5a7d8` |
+| Timecode settings | OpenCine `0c0308d1` | **Built.** Camera › Timecode. The Multiview jam's Nikon side (`jamTimecode`) is built; its `setTimecode` hook follows the shared contract. | `04bc485`, `3d5a7d8` |
+| Video card slot, remaining record time | OpenCine `5d24b2a8`, `0bb9c5df` | **Built.** | `04bc485`, `3d5a7d8` |
+| Picture Control names | OpenCine `468bdb64`, `d785a0ac` | **Built.** `db1bebbc` and `a26446e8` (Android wire) are not needed: one TS session serves both phones. | `04bc485`, `3d5a7d8` |
+| EV in photo and video, ISO list per codec, greyed movie aperture, Mode / MODE / R3D ISO | OpenCine `41f72404`, `93e7399d`, `d39f1d35`, `871780a6` | **Built** in the Exposure panel, except the per-codec ISO list (rules only; the drum keeps the picker ladder). | `04bc485`, `3d5a7d8` |
+| Slow-motion labels and exact sizes | OpenCine `24c146a0` | **Built.** The format sheet lists the body's own sizes and codecs. | `04bc485`, `3d5a7d8` |
+| N-RAW / R3D as cards that cannot play, deletion counts | OpenCine `ebc233b6`, `802f21f8` | **Rules only.** Nikon card media is not built yet. | `04bc485` |
+| Movie AF settings and touch style, refused AF notice | OpenCine `abb352e3`, `388d8dd4` | **Built.** Focus tools rows. | `04bc485`, `3d5a7d8` |
+| Write refusals, Remote Mode | OpenCine `9e38cc0f`, `dff1a2a7` | **Built (refusals).** The Remote Mode words and dial tables are ported; no offer UI yet. `dff1a2a7` (a lock around the hold) has no counterpart in single-threaded JS. | `04bc485`, `3d5a7d8` |
+| Why the camera refused to record | OpenCine `a2b6578b` | **Built.** The prohibition read after a refused start; MovieRecordInterrupted names a slow card. | `04bc485`, `3d5a7d8` |
+| Capability scan, connect failures with the cause first | OpenCine `515ae5c4`, `5f7db8af`, `03d9fb80`, `d0e5070e` | **Built.** Settings › Support › Diagnostic options (live Nikon only); connect errors lead with the cause. | `04bc485`, `3d5a7d8` |
+| Live-view entry order, tuning per transport, paced event polls | OpenCine `7a9da008`, `bd925ca8` | **Built** in the session (one TS path for Android and iOS). | `3d5a7d8` |
+| Access_Denied 0x200F, Store_Not_Available 0x2013 | OpenCine `c3bb4402` | **Built.** | `04bc485` |
+| Nikon reference material never committed | OpenCine `8767b68b` | **Followed.** Stated in `camera-integrations.md`. | this commit |
+| Not ported | OpenCine `17aa755d` (ours already shows the pairing code in the connect step), `ad29ffa4` (a docs citation for WB fine-tune, which is not built), `e34b1177` and `dc6d5de7` (Android media release; no Nikon media here), `0b871fa2` (an upstream test) | n/a | n/a |
+
 ### Reference frames and the LUT split
 
 Behaviour ported, not upstream's SwiftUI or Compose views. Rules and copy (Apache-2.0, OpenCine

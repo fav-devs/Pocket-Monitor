@@ -28,8 +28,10 @@ bodies, so the current screens hide what a body lacks without per-screen vendor 
 | Tint | offered | unknown / hidden | unknown / hidden |
 | Iris | unsupported | offered / offered | unsupported |
 | Focus | offered | offered / AF mode drum | offered / simulated |
-| Tap focus | offered | unknown / hidden | offered / simulated |
-| Codec and colour, recording format | offered | offered / readout | offered / simulated |
+| Tap focus | offered | offered / offered (ChangeAfArea, AfDrive by touch style) | offered / simulated |
+| Exposure compensation | offered | unknown / offered (upstream's session writes it; its fixture still says unknown) | offered / simulated |
+| Codec and colour | offered | offered / readout | offered / simulated |
+| Recording format | offered | offered / offered (the body's own frame sizes and codecs) | offered / simulated |
 | Audio settings | offered | unknown / hidden | unsupported |
 | Live audio levels | readout | readout / readout | unsupported |
 | Zoom | offered | unsupported | offered / simulated |
@@ -91,8 +93,8 @@ tested TypeScript:
    720p). Upstream pulls frames natively. The next step is a native `GetLiveViewImageEx` loop
    that draws straight into a view and sends only the header to JS. Picture effects, LUTs and
    scopes do not apply to the JPEG source until then.
-2. Tap focus (ChangeAfArea and the AF box overlay), the shutter-angle drum, and the
-   codec/format pickers (readout for now).
+2. The AF box overlay and the shutter-angle drum. (Tap focus and the format pickers are built
+   in wave 2, below.)
 3. Card media through GetObjectHandles, GetObjectInfo and GetPartialObject, plus stills and
    Multiview.
 4. Shared-network (station) paths, and a persisted initiator GUID.
@@ -107,6 +109,75 @@ tested TypeScript:
 - Whether the ZR accepts 2-byte property writes with the standard operation (upstream says Ex
   writes of 2-byte codes drop the connection).
 - Battery steps, and the Android network binding on the camera's access point.
+
+### Wave 2: the body's own settings (OpenCine cb2c8653..09ac86b4)
+
+The rules are ported into `src/core/nikon` (one module per area, each citing its upstream
+commit) and checked against upstream's TSV vectors in `src/core/nikon/fixtures` (`rules.test.ts`,
+`rules2.test.ts`). Generic refusal, greyed-control and record-block wording lives in
+`src/core/cameras/notices.ts` so any camera can use it. `src/camera/nikon/body.ts` (`NikonBody`)
+reads and writes them through a port: PTP/IP in `NikonCameraSession`, a simulated ZR in
+`demoBody.ts`. It publishes `CameraState.body` and `CameraSession.body` (both additive).
+
+Nikon reference material (SDK headers, the MTP spec PDFs, captures) is never committed, as
+upstream decided in `8767b68b`. Code cites "Nikon MTP spec (<body>)" and the upstream commit.
+
+| Feature | Phones (Android, iOS) | Web | Desktop |
+| --- | --- | --- | --- |
+| Older Z bodies and the Z5IIC (body tokens, version 1.0 live-view header, gen-1 operation fallback) | built | demo ZR only | unavailable |
+| Lens line ("24-120mm f/4 · 35mm", "No CPU lens"), lens swap notice | built (Camera tab) | demo | unavailable |
+| Tap focus: ChangeAfArea, then AfDrive where the focus mode and touch style need it; through the magnifier when punched | built | demo (picture point only) | unavailable |
+| Focus pull between AF points (PULL on tap, SEQ with holds), owner-bound MfDrive rack | built (Camera › Focus tools; marks from the last focus point) | demo | unavailable |
+| Focus stacking (frames, step, direction; photo, AF-S/AF-C) | built (Camera › Stack & interval) | demo | unavailable |
+| Focus punch via the live-view magnifier; exits before a take | built | demo | unavailable |
+| Power zoom drive (power-zoom lenses only) and Hi-Res Zoom | zoom drive wired to `zoomBy`; Hi-Res Zoom row | demo row | unavailable |
+| App-timed interval sequences; Bulb and Time | camera shutter built; **Bulb/Time held to the demo** until a body proves InitiateCaptureRecInMedia + TerminateCapture | demo (all three) | unavailable |
+| Timecode: Rec TC, run mode, drop frame, origin | built (Camera › Timecode); the Multiview jam (`NikonBody.jamTimecode`) is built and is hooked to `setTimecode` once that shared contract lands | demo | unavailable |
+| Video card slot read and switch, free space per slot | built | demo | unavailable |
+| Remaining record time while rolling (header) | built (record readout) | demo | unavailable |
+| Picture Control names (custom slots, video, photo) | built | demo | unavailable |
+| Exposure compensation in photo and video, EV greyed where it changes nothing | built (Exposure panel) | demo shows the greying | unavailable |
+| Mode readout from the program (P/S/A/M, U1–U4), movie aperture greyed where the camera sets it | built (Exposure panel MODE) | demo | unavailable |
+| Body's ISO list per codec, R3D ISO | rules ported, not yet fed to the ISO drum | n/a | unavailable |
+| Slow-motion format labels and exact sizes; N-RAW, R3D NE, ProRes codecs | built (format sheet) | demo | unavailable |
+| N-RAW and R3D listed as cards that cannot play; deletion counts | rules ported; Nikon media is not built yet | n/a | unavailable |
+| Movie AF speed, AF apply, tracking sensitivity, touch focus style | built (Focus tools) | demo | unavailable |
+| Refused-setting notices and why the camera refused to record | built (notices, Camera tab warning) | demo | unavailable |
+| Write-refusal classification (busy, dial-owned, control lock) | built | demo | unavailable |
+| Remote Mode offer and hold | wording and dial tables ported; no offer UI yet (the ZR does not need it) | n/a | unavailable |
+| Read-only capability scan | built (Settings › Support › Diagnostic options) | not shown (demo has no camera) | unavailable |
+| Failed connect with the cause first | built (connect error) | n/a | unavailable |
+| Live-view entry order (prohibition 0xD1A4, then DeviceReady), compression per transport with fallback, paced event polls | built | n/a | unavailable |
+| Access_Denied 0x200F / Store_Not_Available 0x2013 names | built | n/a | unavailable |
+
+What Pocket Monitor keeps of its own: the Camera tab's value buttons and detail pages instead of
+upstream's tiles; focus pull marks taken from the last focus point instead of a separate marking
+mode on the picture; the demo's Photo rail standing in for the body's photo/video selector. The
+live session reads the selector and never writes it.
+
+**Device checklist (wave 2, none run yet):**
+
+- [ ] ZR: Lens line and focal length follow a zoom; a lens swap gives one notice.
+- [ ] Tap focus in AF-S, AF-C and AF-F with each touch style; with punch on, the point lands where
+      tapped.
+- [ ] Focus pull: two marks, PULL steps on Next, SEQ holds each mark, the focus mode is restored.
+- [ ] Focus stack: 5 frames toward infinity in photo AF-S; MfDrive pulses and the stop between
+      frames.
+- [ ] Punch ladder from the descriptor; recording starts with punch on (exits first).
+- [ ] Power zoom on a PZ lens; Hi-Res Zoom refused at a format that cannot use it.
+- [ ] Interval with the camera shutter; then Bulb and Time on a body before lifting the hold.
+- [ ] Timecode rows, origin "Current time" and a manual origin; the Multiview jam.
+- [ ] Card slot switch with two cards; free space per slot; remaining time while rolling.
+- [ ] Picture Control custom names (C1, C2) and the photo Picture Control.
+- [ ] EV in video and photo; greyed EV and aperture in the modes the rules name.
+- [ ] Format and codec writes, slow-motion sizes; N-RAW and R3D NE on a ZR.
+- [ ] Record refused with a full card and with no card: the notice names the reason.
+- [ ] MovieRecordInterrupted with a slow card.
+- [ ] Live view refused while the body is too warm (0xD1A4) and while a capture finishes.
+- [ ] Compression 0 on the camera's access point; fallback when a byte is refused.
+- [ ] Capability scan completes within 20 s and refuses while recording.
+- [ ] A Z6III / Z5II / Z50II with dial-owned properties: refusals read "set on the camera dial".
+- [ ] An older Z (Z6, Z7) with the version 1.0 header: timecode, record state and level.
 
 ## Insta360 Luna Ultra
 
@@ -245,7 +316,8 @@ Each step needs a Pocket 2 with the Do-It-All Handle on a phone to qualify, on i
 ## Verification and licences
 
 - **Tests:** `npx vitest run src/core/nikon src/core/insta360 src/core/gyro src/core/cameras
-  src/camera/nikon`. A fake Nikon body drives the full session over the byte socket.
+  src/camera/nikon`. A fake Nikon body drives the full session over the byte socket, including
+  the body settings, EV, a refused record start and a live-view prohibition.
 - **Kotlin:** `PocketTcpModule` is compiled with `:pocket-native:compileDebugKotlin`.
 - **Swift:** `PocketTcpModule.swift` is reviewed but not compiled here.
 - **Licences:** upstream's Luna MIT reference notice (diamondfsd/luna-ai-cut) is carried in
