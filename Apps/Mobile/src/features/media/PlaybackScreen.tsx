@@ -59,6 +59,7 @@ import {
   type ClipEdit,
   type EditTool,
 } from '@/core/edit';
+import { conformTargets } from '@/core/media/conform';
 import AssistBar from '@/features/assists/AssistBar';
 import AssistOverlays from '@/features/assists/AssistOverlays';
 import LivePicture from '@/features/picture/LivePicture';
@@ -96,12 +97,6 @@ function place(aspect: number, w: number, h: number, mode: 'fit' | 'fill'): Layo
   const width = mode === 'fill' ? Math.max(w, h * a) : Math.min(w, h * a);
   const height = width / a;
   return { x: (w - width) / 2, y: (h - height) / 2, width, height };
-}
-
-/** Conform targets below the capture rate (`MonitorConformPreview`). */
-function conformTargets(fps?: number): number[] {
-  if (!fps || fps <= 30) return [];
-  return [30, 25, 24].filter((t) => t < fps);
 }
 
 /** The editor's tools in the tool row (Mimo order). */

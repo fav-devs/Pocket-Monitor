@@ -12,3 +12,4 @@ export * from './scopePlacement';
 export * from './recordingTime';
 export * from './cacheLimit';
 export * from './linkSpeed';
+export * from './conform';

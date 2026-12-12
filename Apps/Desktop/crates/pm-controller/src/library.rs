@@ -295,7 +295,8 @@ impl Conform {
 /// The conform targets for a clip, from the core. None without the core linked.
 #[cfg(opc_core_linked)]
 pub fn conform_targets(capture_rate: f64, listed_fps: f64) -> Vec<f64> {
-    let mut out = [0.0_f64; 8];
+    // Nine targets at 100p and above (OpenCine e9bd4d6a); room to spare.
+    let mut out = [0.0_f64; 16];
     // Safety: `out` has the capacity handed over.
     let count = unsafe {
         opc_core_sys::opc_conform_targets(capture_rate, listed_fps, out.as_mut_ptr(), out.len())

@@ -12,7 +12,17 @@ import Testing
     @Test func oneTwentyToTwentyFour() {
         #expect(ConformPreview.speed(captureRate: 120, targetRate: 24) == 0.2)
         let availability = ConformPreview.availability(for: ConformPreview.Source(captureRate: 120))
-        #expect(availability.targets == ConformPreview.targetRates)
+        #expect(availability.targets == ConformPreview.targetRates + [48, 50, 59.94, 60])
+    }
+
+    @Test func a100pOr120pClipAlsoConformsTo50pAnd60pTimelines() {
+        let hundred = ConformPreview.availability(for: .init(captureRate: 100))
+        #expect(Array(hundred.targets.suffix(4)) == [48, 50, 59.94, 60])
+        let nearly120 = ConformPreview.availability(for: .init(captureRate: 119.88))
+        #expect(nearly120.targets.contains(60))
+        // A 60p clip keeps the slower cinema targets only.
+        let sixty = ConformPreview.availability(for: .init(captureRate: 60))
+        #expect(sixty.targets == ConformPreview.targetRates)
     }
 
     @Test func onlySlowerTargets() {
