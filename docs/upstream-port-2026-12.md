@@ -230,6 +230,22 @@ Behaviour ported, not upstream's SwiftUI or Compose views. Rules and copy (Apach
 | Playback ROT | OpenCine `045f2cb6`, `796009c4`, `0c0ad8ba` | **Not ported.** The clip editor's Rotate already turns a clip; a playback-only ROT chip is left to a later decision. | n/a |
 | Touch AF and rotation lock tray switches | OpenCine `b19e0f40` | Another wave-2 area (live tray switches). | n/a |
 
+### Multiview
+
+Rules ported into `Apps/Mobile/src/core/multicam` with upstream's vectors; the UI is ours. Choices
+per capability are in [`multiview-comparison.md`](multiview-comparison.md#wave-2-opencine-cb2c865309ac86b4).
+Not yet proven on a device.
+
+| Area | Upstream | Status | Ours |
+| --- | --- | --- | --- |
+| Layouts, layout picker, drag to reorder, tile letters | OpenCine `de3c4ba3` (and OpenPocketCine `7bc794d` tests) | **Built.** `stageLayout.ts`: Center stage, Side by side, 2 × 2, 3 × 2 (past four slots), 4 × 2 (past six); choosing keeps every camera shown; drag swaps positions. Layout sheet from the rail; long press and drag on a tile; Move earlier / later for screen readers. Phones keep four slots (Center, Side, 2 × 2); web and desktop demo have eight (all five). | `38e5552` |
+| Guides, false colour and audio meters on every tile | OpenCine `7d57c73a` | **Built.** Per-tile Guides and Audio meter toggles beside the existing looks, and Every tile switches (LUT, Guides, False Color, Audio meters; mixed reads "Some"). This also builds the all-tiles LUT switch deferred in wave 1. Phones, web and desktop demo. | `38e5552` |
+| Frame guide pack | OpenCine `d7117d65` | **Built.** Opacity, matte opacity, frame scale, 3:2, Custom ratio, the taking frame solid and others dashed, the badge, 4x4 grid, 1.25x desqueeze, SMPTE 93/90 safe areas with a one-time move (`MonitorGuideStyle` and safe-area vectors). Live View and Multiview tiles; phones, web and desktop. | `dd90f6a` |
+| Timecode jam: plan, run, verification, TC tool, panel | OpenCine `6b04e344`, `cd1749f7`, `e5623d16`, `fede2839` | **Built.** `timecodeJam.ts` against upstream's `multicam-timecode-jam.tsv`; TC rail button and Timecode sheet. `CameraController.setTimecode` is optional: no DJI write exists in our protocol layer or upstream, so DJI tiles read "Can't set timecode" and nothing is sent. Demo cameras simulate the jam (demo Nano: no timecode). Unlike upstream, TC shows whenever a camera is on stage and the sheet says which cannot jam. | `38e5552` |
+| Age out quiet sightings, reconnect last cameras | OpenCine `3c0c1c2a` | **Built.** `sightings.ts`: 20 s lifetime on the reader's clock; the phone scan re-reports a camera every 2 s. Add sheet row "Reconnect last cameras · N cameras found"; remembered slot when free, else the first free tile in the operator's order. | `38e5552` |
+| Catalog key for the Multiview audio label | OpenCine `44d25a69` | **Not applicable.** A Swift String Catalog key; our copy is in TS. | n/a |
+| TC availability tests offer guides beside TC | OpenCine `3f306027`, `c77c0830` | **Not ported.** Upstream-only tests of its tool list; our TC button does not depend on which tools are offered. | n/a |
+
 ### OpenPocketCine 0b352e99..origin/main
 
 - Osmo Pocket 2 protocol survey (`8258150`, `2b7830d`, `f7ca84d`,
