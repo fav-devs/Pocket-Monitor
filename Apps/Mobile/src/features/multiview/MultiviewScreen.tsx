@@ -535,7 +535,6 @@ export default function MultiviewScreen() {
           caption={STAGE_LAYOUT_CAPTION[stage.layout]}
           accessibilityValue={{ text: STAGE_LAYOUT_TITLE[stage.layout] }}
           onPress={() => setLayoutOpen(true)}
-          onLongPress={stage.toggleLayout}
           disabled={snap.members === 0}
         />
       </Slot>
