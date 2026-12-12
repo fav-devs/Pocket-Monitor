@@ -4,12 +4,14 @@
  * session itself stays testable under vitest with fakes.
  */
 import { hasNativeCameraIO, PocketBluetooth, PocketDatalink, PocketWifi } from '@modules/pocket-native/src/native';
+import { mediaCacheLimitBytes } from '@/core/media/cacheLimit';
 import { deleteWifiPassword, readWifiPassword, saveWifiPassword } from '@/features/pairing/credentials';
+import { useSettingsLocal } from '@/features/settings/settingsStore';
 import { useSavedCameras } from '@/state/savedCameras';
 import type { CameraSession } from '../session';
 import { sessionClock } from './clock';
 import type { NativeSessionDeps } from './deps';
-import { expoMediaFileStore } from './mediaFileStore';
+import { limitedMediaFileStore } from './mediaFileStore';
 import { NativeCameraSession } from './NativeCameraSession';
 
 /** True when this build links the camera radios (Bluetooth, Wi-Fi join, datalink). Never on web. */
@@ -36,7 +38,7 @@ export function createNativeSession(overrides: NativeSessionOverrides = {}): Cam
     clock: sessionClock,
     credentials: { read: readWifiPassword, save: saveWifiPassword, remove: deleteWifiPassword },
     savedCameras: () => useSavedCameras.getState().cameras,
-    mediaFiles: expoMediaFileStore,
+    mediaFiles: limitedMediaFileStore(() => mediaCacheLimitBytes(useSettingsLocal.getState().cacheLimitGb)),
     log: __DEV__ ? (line) => console.log(`[camera] ${line}`) : undefined,
   });
 }

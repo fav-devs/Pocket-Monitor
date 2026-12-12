@@ -10,3 +10,4 @@ export * from './framing';
 export * from './peaking';
 export * from './scopePlacement';
 export * from './recordingTime';
+export * from './cacheLimit';

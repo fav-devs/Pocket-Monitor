@@ -14,6 +14,8 @@ export interface SettingsLocalValues {
   controlRequests: boolean;
   broadcastPriority: BroadcastPriority;
   cacheFullResolution: boolean;
+  /** The camera-media cache limit in GB (`MEDIA_CACHE_LIMITS_GB`; OpenCine `737342c5`). */
+  cacheLimitGb: number;
   automaticReports: boolean;
 }
 
@@ -23,6 +25,7 @@ const defaults: SettingsLocalValues = {
   controlRequests: false,
   broadcastPriority: 'Balanced',
   cacheFullResolution: false,
+  cacheLimitGb: 40,
   automaticReports: false,
 };
 

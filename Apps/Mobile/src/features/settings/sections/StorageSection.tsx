@@ -1,12 +1,14 @@
-import { Database01Icon, Delete02Icon, Download01Icon, RefreshIcon, TestTube01Icon } from '@hugeicons/core-free-icons';
+import { Database01Icon, Delete02Icon, Download01Icon, HardDriveIcon, RefreshIcon, TestTube01Icon } from '@hugeicons/core-free-icons';
 import { Directory, Paths } from 'expo-file-system';
 import { useCallback, useEffect, useState } from 'react';
 import { Platform } from 'react-native';
+import { trimMediaCache } from '@/camera/native/mediaFileStore';
+import { MEDIA_CACHE_LIMITS_GB, mediaCacheLimitBytes, mediaCacheLimitGb, mediaCacheLimitLabel } from '@/core/media/cacheLimit';
 import { deleteWifiPassword } from '@/features/pairing/credentials';
 import { usePreferences } from '@/state/preferences';
 import { useSavedCameras } from '@/state/savedCameras';
 import { ConfirmSheet, type ConfirmRequest } from '../components/ConfirmSheet';
-import { ActionRow, Group, SwitchRow, ValueRow } from '../components/ui';
+import { ActionRow, FieldRow, Group, Segments, SwitchRow, ValueRow } from '../components/ui';
 import { usePref } from '../components/usePref';
 import { SettingsCopy } from '../copy';
 import { useSettingsLocal } from '../settingsStore';
@@ -47,6 +49,7 @@ type Confirm = 'reset' | 'forget' | 'clear' | null;
 /** Storage & System: local cache, demo mode and resets (`MonitorCacheSettings`, System tab). */
 export function StorageSection() {
   const cacheOriginals = useSettingsLocal((s) => s.cacheFullResolution);
+  const cacheLimit = mediaCacheLimitGb(useSettingsLocal((s) => s.cacheLimitGb));
   const setLocal = useSettingsLocal((s) => s.set);
   const resetLocal = useSettingsLocal((s) => s.reset);
   const saved = useSavedCameras((s) => s.cameras);
@@ -59,7 +62,11 @@ export function StorageSection() {
   const web = Platform.OS === 'web';
 
   const refresh = useCallback(() => setSize(cacheSize()), []);
-  useEffect(refresh, [refresh]);
+  // The cache keeps under its limit: trimmed here and after each download (OpenCine 737342c5).
+  useEffect(() => {
+    if (!web) trimMediaCache(mediaCacheLimitBytes(cacheLimit));
+    refresh();
+  }, [refresh, cacheLimit, web]);
 
   const run = () => {
     const which = confirm;
@@ -71,7 +78,8 @@ export function StorageSection() {
       const after = cacheSize() ?? 0;
       setClearing(false);
       setSize(after);
-      setSummary({ group: 'cache', text: `Cleared ${formatBytes(Math.max(0, before - after))}.` });
+      const freed = Math.max(0, before - after);
+      setSummary({ group: 'cache', text: freed > 0 ? `Cleared ${formatBytes(freed)}.` : 'Nothing to remove.' });
     } else if (which === 'reset') {
       usePreferences.getState().reset();
       resetLocal();
@@ -103,6 +111,16 @@ export function StorageSection() {
           value={cacheOriginals}
           onChange={(v) => setLocal('cacheFullResolution', v)}
         />
+        {!web ? (
+          <FieldRow icon={HardDriveIcon} title="Cache Limit">
+            <Segments
+              label="Cache Limit"
+              options={MEDIA_CACHE_LIMITS_GB.map((gb) => ({ value: String(gb), label: mediaCacheLimitLabel(gb) }))}
+              value={String(cacheLimit)}
+              onChange={(v) => setLocal('cacheLimitGb', Number(v))}
+            />
+          </FieldRow>
+        ) : null}
         <ValueRow
           icon={Database01Icon}
           title="Local Media Cache"
