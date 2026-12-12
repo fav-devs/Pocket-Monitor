@@ -503,8 +503,10 @@ export interface LunaDeviceInformation {
 
 export function deviceInformation(response: ArrayLike<number>): LunaDeviceInformation {
   const options = responseOptions(response);
+  // Any Insta360 camera on BE80 answers; the caller decides which bodies it supports
+  // (`identifyLuna`), so a refused camera can be named (OpenCine 7d54e830).
   const model = options.string(48);
-  if (model !== LUNA_MODEL) throw new LunaProtocolError('unexpectedModel');
+  if (!model || utf8Encode(model).length > 128) throw new LunaProtocolError('unexpectedModel');
   const firmware = options.string(30);
   if (!firmware || utf8Encode(firmware).length > 128) throw new LunaProtocolError('invalidField', 30);
   let serial: string | null = null;

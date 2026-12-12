@@ -61,6 +61,7 @@ import {
 } from './luna';
 import { pbBlob, pbDouble, pbInteger, ProtoMessage, zigzag32 } from './protobuf';
 import { LunaRequestCounter, ucd2Checksum, Ucd2Frame, Ucd2Message, Ucd2Reassembler } from './ucd2';
+import { identifyLuna, LUNA_ULTRA } from './lunaModel';
 
 const hex = (s: string) => fromHex(s.replace(/\s+/g, ''));
 const toHex = (b: ArrayLike<number>) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -413,11 +414,15 @@ describe('Luna commands', () => {
     expect(() => validateAuthorizationNotification(new Ucd2Message(200, 0))).toThrow();
   });
 
-  it('requires the expected model in device information', () => {
+  it('names any camera in device information and leaves the gate to identifyLuna', () => {
     const options = concat(pbBlob(48, utf8Encode(LUNA_MODEL)), pbBlob(30, utf8Encode('test-only')));
     const info = deviceInformation(concat(hex('0a02301e'), pbBlob(2, options)));
     expect(info).toEqual({ model: LUNA_MODEL, firmware: 'test-only', serial: null });
-    expect(() => deviceInformation(pbBlob(2, concat(pbBlob(48, utf8Encode('other')), pbBlob(30, utf8Encode('test')))))).toThrow();
+    const other = deviceInformation(pbBlob(2, concat(pbBlob(48, utf8Encode('Insta360 ONE RS')), pbBlob(30, utf8Encode('test')))));
+    expect(other.model).toBe('Insta360 ONE RS');
+    expect(identifyLuna(other.model)).toBeNull();
+    expect(identifyLuna(info.model)).toBe(LUNA_ULTRA);
+    expect(() => deviceInformation(pbBlob(2, concat(pbBlob(48, new Uint8Array()), pbBlob(30, utf8Encode('test')))))).toThrow();
     expect(deviceInformation(concat(pbInteger(1, 48), pbInteger(1, 30), pbBlob(2, options)))).toEqual(info);
     expect(() => deviceInformation(concat(hex('0d00000000'), pbBlob(2, options)))).toThrow();
     expect(() => deviceInformation(concat(pbBlob(2, options), [0x80]))).toThrow();

@@ -1,4 +1,5 @@
 import { controlCapabilitiesFor, isOffered, isShown, vendorOfModel } from '@/core/cameras/capabilities';
+import { LUNA_ULTRA, lunaOpticalZoomStops } from '@/core/insta360/lunaModel';
 import { NIKON_APERTURES, NIKON_ISO_LADDER, NIKON_SHUTTER_DENOMS } from '@/core/nikon/properties';
 import type { CameraCapabilities, CameraModelId, CameraState } from './types';
 
@@ -53,8 +54,11 @@ export function zoomStopsFor(model: CameraModelId): { stops: number[]; max: numb
     case 'nikon-zr':
     case 'nikon-z':
       return { stops: [1], max: 1, opticalMax: 1 };
-    case 'insta360-luna-ultra':
-      return { stops: [1, 2, 4, 8, 15], max: 15, opticalMax: 1 };
+    case 'insta360-luna-ultra': {
+      // The body's own presets and its 3x telephoto (OpenCine LunaModel, d547ac5c).
+      const optical = lunaOpticalZoomStops(LUNA_ULTRA);
+      return { stops: [...LUNA_ULTRA.zoomPresets], max: LUNA_ULTRA.maximumZoom, opticalMax: optical[optical.length - 1] };
+    }
     default:
       return { stops: [1, 2], max: 2, opticalMax: 1 };
   }

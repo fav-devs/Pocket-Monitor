@@ -142,6 +142,16 @@ tested TypeScript:
   - Parsers for device information, authorization, credentials (redacted in every string form),
     capture and device status, gimbal angle, media packets and Deep Track frames.
 - **Simulated Luna Ultra** on web and in demo mode, with its capability table.
+- **Supported bodies** (`lunaModel.ts`, OpenCine d547ac5c and 7d54e830): the Luna Ultra
+  (hardware-qualified upstream) and the Luna Pro (untested; figures from Insta360's public
+  manual: one main camera, no telephoto, 1x/2x/4x, 4x maximum). The reported model is compared
+  without case, spacing or the Insta360 prefix; any other camera, an unknown Luna variant
+  included, is refused by name ("This camera is Insta360 Luna Max, a Luna model Pocket Monitor
+  does not support yet. Pocket Monitor currently supports the Insta360 Luna Ultra and Luna
+  Pro."). The device-information read now names any camera and leaves this gate to the caller.
+  The Ultra's zoom stops follow its body profile: presets 1, 2, 3, 6, 15x, telephoto at 3x.
+  There is no `insta360-luna-pro` model id yet: no Luna session connects, so the Pro gets its
+  profile when the session lands.
 
 **Not built** (the rest of a Luna session, in order):
 
