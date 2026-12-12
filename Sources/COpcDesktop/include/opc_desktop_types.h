@@ -434,6 +434,14 @@ typedef struct {
     /// current firmware, which drives straight to the number it is sent, so targets
     /// stay continuous beside their reference (OpenCine `f1e46d00`, OpenPocketCine#621).
     int32_t gimbal_attitude_length;
+    /// The camera's own world level from that push's attitude quaternion (`@24…@39`):
+    /// roll and look-up tilt against gravity in 0.01°, unsmoothed and unflipped (the
+    /// inverse of the level gauges). `level_seq` counts pushes that carried a unit
+    /// quaternion; zero is none. The shell feeds them to its level reading, which
+    /// smooths them and shows the plumb bubble (OpenCine `fafc4fc4`).
+    int32_t level_roll_hundredth;
+    int32_t level_tilt_hundredth;
+    int32_t level_seq;
 } OpcCameraStatus;
 
 #endif

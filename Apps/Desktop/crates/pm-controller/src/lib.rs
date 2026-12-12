@@ -42,6 +42,7 @@ pub mod homewifi;
 pub mod input;
 pub mod keys;
 pub mod launch;
+pub mod level;
 pub mod library;
 pub mod link;
 pub mod luts;

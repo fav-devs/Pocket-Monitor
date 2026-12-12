@@ -18,6 +18,10 @@ private final class StatusBox {
     var gimbalAttitudeSeq: Int32 = 0
     /// Byte length of that push: the layout, which names the native pitch convention.
     var gimbalAttitudeLength: Int32 = 0
+    /// The world level from that push's quaternion (`WorldLevel.angles`), 0.01°.
+    var levelRollHundredth: Int32 = 0
+    var levelTiltHundredth: Int32 = 0
+    var levelSeq: Int32 = 0
 }
 
 private func statusBox(_ handle: UnsafeMutableRawPointer?) -> StatusBox? {
@@ -64,6 +68,12 @@ func opc_status_apply_frame(
         box.gimbalAttitudeLength = Int32(clamping: body.count)
         box.gimbalAttitudeSeq &+= 1
         if box.gimbalAttitudeSeq == 0 { box.gimbalAttitudeSeq = 1 }
+    }
+    if cmdSet == 0x04, cmdId == 0x05, let level = WorldLevel.angles(body) {
+        box.levelRollHundredth = Int32((level.rollDeg * 100).rounded())
+        box.levelTiltHundredth = Int32((level.tiltDeg * 100).rounded())
+        box.levelSeq &+= 1
+        if box.levelSeq == 0 { box.levelSeq = 1 }
     }
     return CameraStatusDecoder.apply(frame, to: &box.status, model: box.model) ? 1 : 0
 }
@@ -127,6 +137,9 @@ func opc_status_read(
     out.pointee.gimbal_native_pitch_tenth = box.gimbalNativePitchTenth.map { Int32($0) } ?? 0
     out.pointee.gimbal_attitude_seq = box.gimbalAttitudeSeq
     out.pointee.gimbal_attitude_length = box.gimbalAttitudeLength
+    out.pointee.level_roll_hundredth = box.levelRollHundredth
+    out.pointee.level_tilt_hundredth = box.levelTiltHundredth
+    out.pointee.level_seq = box.levelSeq
 
     let cap = Int(OPC_STATUS_LIST_CAP)
     let shutters = withUnsafeMutablePointer(to: &out.pointee.available_shutter) {

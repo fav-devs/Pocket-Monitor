@@ -54,6 +54,7 @@ import {
   type PtpEvent,
 } from '@/core/nikon';
 import { nikonModelId } from '@/core/cameras/capabilities';
+import { LevelReading, levelSlice } from '@/core/gimbal/worldLevel';
 import { initialCameraState } from '../defaults';
 import type {
   CameraController,
@@ -110,6 +111,8 @@ export class NikonCameraSession implements CameraSession {
   private isoAuto = false;
   private shutterMode: 'speed' | 'angle' | null = null;
   private recordStartedAt = 0;
+  /** The body's own virtual horizon, smoothed like a gimbal attitude (OpenCine `fafc4fc4`). */
+  private levelReading = new LevelReading();
   private frameCount = 0;
   private frameBytes = 0;
   private statsAt = 0;
@@ -279,6 +282,13 @@ export class NikonCameraSession implements CameraSession {
     void pump();
   }
 
+  /** The header's roll and look-up tilt feed the world level, which smooths them and shows the bubble near plumb. */
+  private levelFrom(l: { roll: number; pitch: number; hasPitch: boolean }, prev: CameraState['level']): CameraState['level'] {
+    const now = Date.now() / 1000;
+    this.levelReading.ingestAngles(l.roll, l.hasPitch ? l.pitch : 0, now);
+    return levelSlice(this.levelReading.mode(now, false), prev);
+  }
+
   private onLiveObject(obj: Uint8Array) {
     const range = liveViewJpegRange(obj);
     if (!range) return;
@@ -295,7 +305,7 @@ export class NikonCameraSession implements CameraSession {
           timecode: h.timecode?.on ? formatTimecode(h.timecode) : s.recording.timecode,
           elapsedSec: (h.isRecording ?? s.recording.recording) && this.recordStartedAt ? Math.floor((Date.now() - this.recordStartedAt) / 1000) : s.recording.elapsedSec,
         },
-        level: h.level ? { roll: h.level.roll, pitch: h.level.hasPitch ? h.level.pitch : 0, available: true, bubble: null } : s.level,
+        level: h.level ? this.levelFrom(h.level, s.level) : s.level,
         audio: h.sound
           ? {
               ...s.audio,
@@ -378,6 +388,7 @@ export class NikonCameraSession implements CameraSession {
 
   private teardown() {
     this.stopLive();
+    this.levelReading = new LevelReading();
     this.conn?.close();
     this.conn = null;
   }

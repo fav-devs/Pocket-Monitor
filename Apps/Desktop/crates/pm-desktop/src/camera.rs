@@ -12,7 +12,7 @@
 
 use std::net::SocketAddr;
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -21,6 +21,7 @@ use pm_controller::command::{self, CameraCommand, Plan, Refused};
 use pm_controller::decode::{fresh_session, Decoded, LiveDecoder};
 use pm_controller::effects::ColorAxis;
 use pm_controller::gimbal::GimbalMode;
+use pm_controller::level::LevelFeed;
 use pm_controller::link::{diagnostic, FromCamera, Link, LinkCommander};
 use pm_controller::prefs::{self, Prefs};
 use pm_controller::state::{
@@ -89,6 +90,15 @@ struct Snapshot {
     model_id: Option<i32>,
     connection: ConnectionState,
     commanded: Commanded,
+    /// LEVEL: the camera's roll and tilt from each attitude push, smoothed.
+    level: LevelFeed,
+}
+
+/// Seconds on one clock for the level reading, shared by the session thread and the IPC
+/// handlers that rebuild the state.
+fn clock() -> f64 {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    EPOCH.get_or_init(Instant::now).elapsed().as_secs_f64()
 }
 
 /// The service in Tauri state.
@@ -302,13 +312,15 @@ fn build(snapshot: &Snapshot, picture: &PictureHub) -> CameraState {
         }
     }
     let policy = zoom::policy();
-    camera_state(
+    let mut state = camera_state(
         &snapshot.status,
         snapshot.model_id,
         connection,
         snapshot.commanded,
         policy.as_ref(),
-    )
+    );
+    state.level = snapshot.level.level(clock());
+    state
 }
 
 /// The session thread: camera events in, pictures and state out.
@@ -395,6 +407,8 @@ fn run(
                                 },
                             );
                         }
+                        s.level
+                            .observe(status.level_seq, status.level_hundredths, clock());
                         s.status = *status;
                     }
                 }

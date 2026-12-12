@@ -7,7 +7,7 @@ import { GimbalWire } from '@/core/commands/control';
 import type { GimbalMode } from '@/core/commands/vocabulary';
 import type { DumlFrame } from '@/core/duml/frame';
 import { GimbalStick, GimbalStickMapping } from '@/core/gimbal/stick';
-import { LevelReading } from '@/core/gimbal/worldLevel';
+import { LevelReading, levelSlice } from '@/core/gimbal/worldLevel';
 import type { GimbalNativePitchWire } from '@/core/gimbal/reach';
 import { mapCameraState } from '@/core/mapping';
 import type { CameraModel } from '@/core/status/cameraModel';
@@ -121,20 +121,7 @@ export class CameraStatusReducer {
 
   /** The LEVEL reading as the UI takes it (unflipped; the overlay follows selfie / mirror). */
   private level(prev: CameraState['level']): CameraState['level'] {
-    const m = this.levelReading.mode(this.lastApplyAt / 1000, false);
-    const next: CameraState['level'] =
-      m.kind === 'gauges'
-        ? { roll: m.rollDeg, pitch: m.tiltDeg, available: true, bubble: null }
-        : m.kind === 'bubble'
-          ? { roll: prev.roll, pitch: prev.pitch, available: true, bubble: { x: m.xDeg, y: m.yDeg } }
-          : { roll: 0, pitch: 0, available: false, bubble: null };
-    const same =
-      next.available === prev.available &&
-      Math.abs(next.roll - prev.roll) < 0.05 &&
-      Math.abs(next.pitch - prev.pitch) < 0.05 &&
-      (next.bubble == null) === (prev.bubble == null) &&
-      (!next.bubble || !prev.bubble || (Math.abs(next.bubble.x - prev.bubble.x) < 0.05 && Math.abs(next.bubble.y - prev.bubble.y) < 0.05));
-    return same ? prev : next;
+    return levelSlice(this.levelReading.mode(this.lastApplyAt / 1000, false), prev);
   }
 
   /** True once since the last call when the body reported a face change (selfie/front). */

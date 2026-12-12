@@ -46,8 +46,10 @@ struct DesktopAbiLayoutTests {
     /// The numbers `opc-core-sys`'s layout tests assert for the status and watchdog records.
     @Test
     func statusAndWatchdogLayoutIsStable() {
-        #expect(MemoryLayout<OpcCameraStatus>.size == 956)
+        #expect(MemoryLayout<OpcCameraStatus>.size == 968)
         #expect(MemoryLayout<OpcCameraStatus>.offset(of: \.gimbal_attitude_length) == 952)
+        #expect(MemoryLayout<OpcCameraStatus>.offset(of: \.level_roll_hundredth) == 956)
+        #expect(MemoryLayout<OpcCameraStatus>.offset(of: \.level_seq) == 964)
         #expect(MemoryLayout<OpcWatchdogSnapshot>.size == 144)
         #expect(MemoryLayout<OpcWatchdogSnapshot>.alignment == 8)
         #expect(MemoryLayout<OpcWatchdogSnapshot>.offset(of: \.seconds_since_last_irap) == 96)

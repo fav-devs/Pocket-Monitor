@@ -371,6 +371,12 @@ pub struct OpcCameraStatus {
     /// Byte length of the last `0x04/0x05` attitude payload, 0 until one arrived. 49 is
     /// the Pocket 3's compact layout, whose `0x04/0x14` native pitch is continuous.
     pub gimbal_attitude_length: i32,
+    /// The world level from that push's attitude quaternion: roll and look-up tilt
+    /// against gravity in 0.01°, unsmoothed. `level_seq` counts pushes that carried one;
+    /// zero is none.
+    pub level_roll_hundredth: i32,
+    pub level_tilt_hundredth: i32,
+    pub level_seq: i32,
 }
 
 impl Default for OpcCameraStatus {
@@ -1031,8 +1037,10 @@ mod layout {
     #[test]
     fn the_status_record_matches_the_header_file() {
         assert_eq!(OPC_STATUS_LIST_CAP, 32);
-        assert_eq!(size_of::<OpcCameraStatus>(), 956);
+        assert_eq!(size_of::<OpcCameraStatus>(), 968);
         assert_eq!(offset_of!(OpcCameraStatus, gimbal_attitude_length), 952);
+        assert_eq!(offset_of!(OpcCameraStatus, level_roll_hundredth), 956);
+        assert_eq!(offset_of!(OpcCameraStatus, level_seq), 964);
         assert_eq!(offset_of!(OpcCameraStatus, audio_meters_count), 932);
         assert_eq!(offset_of!(OpcCameraStatus, wind_nr), 792);
         assert_eq!(offset_of!(OpcCameraStatus, gimbal_mode_family), 132);

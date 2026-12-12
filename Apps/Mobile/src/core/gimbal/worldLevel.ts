@@ -4,7 +4,8 @@
  *
  * Ported from OpenPocketCine #419 (`07384f8`, Apache-2.0): `Sources/OpenPocketViewCore/WorldLevel.swift`
  * (`WorldLevel`, `LevelReading`, `WorldLevelTarget`, `WorldLevelSnap`) and its tests. Times are
- * seconds, as upstream.
+ * seconds, as upstream. A body's own roll and tilt angles (`ingestAngles`, `WorldLevel.gravityFromAngles`)
+ * from OpenCine `fafc4fc4` (OpenCineMotion `WorldLevel.swift`, issue #467).
  */
 import { type ByteInput, f32le } from '../bytes';
 import { Commands } from '../commands/commands';
@@ -36,6 +37,20 @@ export const WorldLevel = {
   gravity(q: Quat): Vec3 {
     return Quats.rotate(q, { x: 0, y: -1, z: 0 });
   },
+  /**
+   * Unit gravity in the camera frame from a camera's own roll and look-up tilt, in degrees: the
+   * inverse of `LevelReading`'s gauges, for a body that reports angles (its own virtual horizon, or
+   * the desktop status, which carries angles) rather than an attitude.
+   */
+  gravityFromAngles(rollDeg: number, tiltDeg: number): Vec3 {
+    const roll = (rollDeg * Math.PI) / 180;
+    const tilt = (tiltDeg * Math.PI) / 180;
+    return { x: -Math.sin(tilt), y: -Math.cos(tilt) * Math.cos(roll), z: Math.cos(tilt) * Math.sin(roll) };
+  },
+  /** Raw (unsmoothed, unflipped) roll and look-up tilt of a gravity vector: the gauges' own maths. */
+  angles(g: Vec3): { rollDeg: number; tiltDeg: number } {
+    return { rollDeg: deg(Math.atan2(g.z, -g.y)), tiltDeg: LevelReading.tilt(g) };
+  },
 };
 
 export type LevelMode =
@@ -60,8 +75,20 @@ export class LevelReading {
 
   ingest(payload: ByteInput, now: number): void {
     const q = WorldLevel.attitude(payload);
-    if (!q || !Number.isFinite(now)) return;
-    const sample = WorldLevel.gravity(q);
+    if (q) this.ingestGravity(WorldLevel.gravity(q), now);
+  }
+
+  /**
+   * A camera that reports its own roll and look-up tilt in degrees takes the same smoothing, bubble
+   * and hysteresis as a gimbal attitude (OpenCine `fafc4fc4`). Non-finite angles are ignored.
+   */
+  ingestAngles(rollDeg: number, tiltDeg: number, now: number): void {
+    if (!Number.isFinite(rollDeg) || !Number.isFinite(tiltDeg)) return;
+    this.ingestGravity(WorldLevel.gravityFromAngles(rollDeg, tiltDeg), now);
+  }
+
+  private ingestGravity(sample: Vec3, now: number): void {
+    if (!Number.isFinite(now)) return;
     // After a gap, start over: pre-gap gravity must not bleed into a new pose.
     if (now - this.acceptedAt > LevelReading.staleAfter) {
       this.g = null;
@@ -115,6 +142,37 @@ export class LevelReading {
   static tilt(g: Vec3): number {
     return -asinDeg(g.x);
   }
+}
+
+/** The LEVEL slice the UI takes (`CameraState['level']`), unflipped. */
+export interface LevelSlice {
+  roll: number;
+  pitch: number;
+  available?: boolean;
+  bubble?: { x: number; y: number } | null;
+}
+
+/**
+ * The reading's mode as the UI's LEVEL slice. Returns `prev` itself when nothing moved by 0.05°,
+ * so a state store keeps its identity. Near plumb the gauges hold their last values.
+ */
+export function levelSlice(m: LevelMode, prev: LevelSlice): LevelSlice {
+  const next: LevelSlice =
+    m.kind === 'gauges'
+      ? { roll: m.rollDeg, pitch: m.tiltDeg, available: true, bubble: null }
+      : m.kind === 'bubble'
+        ? { roll: prev.roll, pitch: prev.pitch, available: true, bubble: { x: m.xDeg, y: m.yDeg } }
+        : { roll: 0, pitch: 0, available: false, bubble: null };
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.05;
+  const pb = prev.bubble ?? null;
+  const nb = next.bubble ?? null;
+  const same =
+    next.available === prev.available &&
+    near(next.roll, prev.roll) &&
+    near(next.pitch, prev.pitch) &&
+    (nb == null) === (pb == null) &&
+    (!nb || !pb || (near(nb.x, pb.x) && near(nb.y, pb.y)));
+  return same ? prev : next;
 }
 
 export type WorldLevelTarget = 'horizon' | 'plumbDown' | 'plumbUp';

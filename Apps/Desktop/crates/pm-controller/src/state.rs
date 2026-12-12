@@ -275,11 +275,9 @@ pub struct Audio {
     pub vocal_boost: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-pub struct Level {
-    pub roll: f64,
-    pub pitch: f64,
-}
+/// LEVEL: the world level from the camera's roll and tilt, which the session's
+/// [`crate::level::LevelFeed`] smooths. [`camera_state`] leaves it unavailable.
+pub use crate::level::{Bubble, Level};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -601,10 +599,7 @@ pub fn camera_state(
             },
             vocal_boost: status.vocal_boost == Some(0x01),
         },
-        level: Level {
-            roll: 0.0,
-            pitch: tenth(status.gimbal_pitch_tenth),
-        },
+        level: Level::default(),
         capabilities: capabilities(model),
     }
 }

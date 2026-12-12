@@ -139,6 +139,73 @@ describe('WorldLevel / LevelReading', () => {
   });
 });
 
+/** OpenCine `fafc4fc4` `CameraAngleLevelTests` (issue #467): a body's own roll and tilt angles. */
+describe('LevelReading.ingestAngles', () => {
+  const close = (a: number, b: number) => Math.abs(a - b) <= 1e-6;
+
+  it('angles give the same gravity as the matching attitude', () => {
+    for (const [tilt, roll] of [
+      [0, 0],
+      [20, 10],
+      [-35, -25],
+      [-80, 30],
+      [75, -120],
+    ]) {
+      const q = Quats.multiply(Quats.axisAngle(1, 0, 0, -roll), Quats.axisAngle(0, 0, 1, -tilt));
+      const a = WorldLevel.gravity(q);
+      const b = WorldLevel.gravityFromAngles(roll, tilt);
+      expect(close(a.x, b.x) && close(a.y, b.y) && close(a.z, b.z)).toBe(true);
+      const back = WorldLevel.angles(b);
+      expect(back.rollDeg).toBeCloseTo(roll, 6);
+      expect(back.tiltDeg).toBeCloseTo(tilt, 6);
+    }
+  });
+
+  it('a level camera reads its own roll and tilt', () => {
+    const r = new LevelReading();
+    r.ingestAngles(12, -20, 0);
+    const m = r.mode(0, false);
+    expect(m.kind).toBe('gauges');
+    if (m.kind === 'gauges') expect(close(m.rollDeg, 12) && close(m.tiltDeg, -20)).toBe(true);
+  });
+
+  it('near plumb the bubble shows the lens offset in picture axes', () => {
+    const down = new LevelReading();
+    down.ingestAngles(0, -80, 0);
+    const d = down.mode(0, false);
+    expect(d.kind).toBe('bubble');
+    if (d.kind === 'bubble') expect(close(d.xDeg, 0) && close(d.yDeg, 10)).toBe(true);
+    const turned = new LevelReading();
+    turned.ingestAngles(90, -80, 0);
+    const t = turned.mode(0, false);
+    expect(t.kind).toBe('bubble');
+    if (t.kind === 'bubble') expect(close(t.xDeg, -10) && close(t.yDeg, 0)).toBe(true);
+  });
+
+  it('the bubble enters at 65 and leaves below 60', () => {
+    const r = new LevelReading();
+    let now = 0;
+    const hold = (tilt: number) => {
+      for (let i = 0; i < 40; i += 1) {
+        r.ingestAngles(0, tilt, now);
+        now += 0.1;
+      }
+      return r.mode(now - 0.1, false).kind === 'bubble';
+    };
+    expect(hold(-63)).toBe(false);
+    expect(hold(-70)).toBe(true);
+    expect(hold(-62)).toBe(true);
+    expect(hold(-58)).toBe(false);
+  });
+
+  it('non-finite angles are ignored', () => {
+    const r = new LevelReading();
+    r.ingestAngles(Number.NaN, 0, 0);
+    r.ingestAngles(0, Number.POSITIVE_INFINITY, 0);
+    expect(r.mode(0, false)).toEqual({ kind: 'unavailable' });
+  });
+});
+
 describe('WorldLevelSnap', () => {
   it('nearest target splits at 45 degrees', () => {
     expect(WorldLevelTargets.nearest(44.9)).toBe('horizon');
