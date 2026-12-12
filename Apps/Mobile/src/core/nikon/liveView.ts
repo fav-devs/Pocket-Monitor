@@ -2,8 +2,11 @@
  * The Nikon `GetLiveViewImageEx` object: a big-endian display header, then a JPEG. Pure.
  *
  * Ported from OpenCine `Sources/OpenCineNikon/PTPLiveViewObject.swift` (Apache-2.0, cb2c865).
- * Gen-1 bodies (Z 5, Z 6, Z 7, Z 50) use a 512-byte header without timecode, record state, level
- * or sound; later bodies use 1024 bytes. The native pump strips the header and draws the JPEG;
+ * Gen-1 bodies (Z 5, Z 6, Z 7, Z 50) use a 512-byte header; later bodies use 1024 bytes. A
+ * 512-byte header that starts with version 1.0 (0x0001 or 0x0100) carries remaining time, sound,
+ * record state, timecode, rotation and level at its own offsets (f48c820b); any other 512-byte
+ * header carries none of them. Remaining record time (0bb9c5df) and the magnifier window
+ * (0791da4e) follow upstream. The native pump strips the header and draws the JPEG;
  * it hands the header to JS (a few times a second) for these readouts.
  */
 import { u32le } from '../bytes';
@@ -61,6 +64,21 @@ export interface LiveViewHeader {
   sound: LiveViewSound | null;
   rotation: LiveViewRotation;
   focus: LiveViewFocus | null;
+  /** Milliseconds the card has left, only while recording (BE UINT32, at most 7,500,000). */
+  remainingRecordMs: number | null;
+  /** The magnifier window in AF coordinates, or null when the header has none. */
+  zoomWindow: LiveViewZoomWindow | null;
+  /** Byte 41: the lens is being driven (focus drive in flight). */
+  focusDriving: boolean | null;
+}
+
+export interface LiveViewZoomWindow {
+  wholeWidth: number;
+  wholeHeight: number;
+  width: number;
+  height: number;
+  centerX: number;
+  centerY: number;
 }
 
 const OFF = {
@@ -72,17 +90,31 @@ const OFF = {
   selectedIndex: 45,
   trackingAFStatus: 46,
   boxArray: 48,
-  soundPeakLeft: 824,
-  soundPeakRight: 825,
-  soundCurrentLeft: 826,
-  soundCurrentRight: 827,
-  recordState: 828,
-  timecodeOn: 831,
-  rotation: 839,
-  angleRolling: 840,
-  anglePitching: 844,
-  angleYawing: 848,
+  displayAreaWidth: 20,
+  displayAreaHeight: 22,
+  displayCenterX: 24,
+  displayCenterY: 26,
+  focusDriving: 41,
 } as const;
+
+/** Where the metadata block sits: gen-3 (1024-byte) and version 1.0 (512-byte) headers. */
+interface MetadataLayout {
+  remainingRecordTime: number;
+  soundPeakLeft: number;
+  recordState: number;
+  timecodeStatus: number;
+  rotation: number;
+  angleRolling: number;
+}
+const GENERATION3: MetadataLayout = { remainingRecordTime: 816, soundPeakLeft: 824, recordState: 828, timecodeStatus: 831, rotation: 839, angleRolling: 840 };
+const VERSION1: MetadataLayout = { remainingRecordTime: 384, soundPeakLeft: 388, recordState: 392, timecodeStatus: 395, rotation: 403, angleRolling: 404 };
+export const MAX_REMAINING_RECORD_MS = 7_500_000;
+
+function layoutOf(b: ArrayLike<number>): MetadataLayout | null {
+  if (b.length > LIVE_VIEW_HEADER_LENGTH_GEN1) return GENERATION3;
+  if (b.length !== LIVE_VIEW_HEADER_LENGTH_GEN1) return null;
+  return (b[0] === 0 && b[1] === 1) || (b[0] === 1 && b[1] === 0) ? VERSION1 : null;
+}
 
 const MAX_BOXES = 96;
 export const SOUND_MAX_SEGMENT = 14;
@@ -114,38 +146,93 @@ export function liveViewHeaderBytes(obj: ArrayLike<number>): ArrayLike<number> {
 }
 
 function timecode(b: ArrayLike<number>): LiveViewTimecode | null {
-  if (b.length < 836) return null;
-  return { on: b[OFF.timecodeOn] === 1, hour: b[832], minute: b[833], second: b[834], frame: b[835] };
+  const l = layoutOf(b);
+  if (!l || b.length < l.timecodeStatus + 5) return null;
+  const t = l.timecodeStatus;
+  return { on: b[t] === 1, hour: b[t + 1], minute: b[t + 2], second: b[t + 3], frame: b[t + 4] };
 }
 
 function recording(b: ArrayLike<number>): boolean | null {
-  return b.length > OFF.recordState ? b[OFF.recordState] === 1 : null;
+  const l = layoutOf(b);
+  return l && b.length > l.recordState ? b[l.recordState] === 1 : null;
+}
+
+function remainingRecordMs(b: ArrayLike<number>): number | null {
+  const l = layoutOf(b);
+  if (!l || recording(b) !== true || b.length < l.remainingRecordTime + 4) return null;
+  const ms = u32be(b, l.remainingRecordTime);
+  return ms <= MAX_REMAINING_RECORD_MS ? ms : null;
 }
 
 const ROTATIONS: LiveViewRotation[] = ['landscape', 'portraitGripUp', 'portraitGripDown', 'upsideDown'];
 function rotation(b: ArrayLike<number>): LiveViewRotation {
-  if (b.length <= OFF.rotation) return 'landscape';
-  return ROTATIONS[b[OFF.rotation]] ?? 'landscape';
+  const l = layoutOf(b);
+  if (!l || b.length <= l.rotation) return 'landscape';
+  return ROTATIONS[b[l.rotation]] ?? 'landscape';
 }
 
 function sound(b: ArrayLike<number>): LiveViewSound | null {
-  if (b.length <= OFF.soundCurrentRight) return null;
-  const seg = (o: number) => Math.min(b[o], SOUND_MAX_SEGMENT);
-  return { peakLeft: seg(OFF.soundPeakLeft), peakRight: seg(OFF.soundPeakRight), currentLeft: seg(OFF.soundCurrentLeft), currentRight: seg(OFF.soundCurrentRight) };
+  const l = layoutOf(b);
+  if (!l || b.length <= l.soundPeakLeft + 3) return null;
+  const seg = (o: number) => Math.min(b[l.soundPeakLeft + o], SOUND_MAX_SEGMENT);
+  return { peakLeft: seg(0), peakRight: seg(1), currentLeft: seg(2), currentRight: seg(3) };
 }
 
 function level(b: ArrayLike<number>): LiveViewLevel | null {
-  if (b.length < OFF.angleYawing + 4) return null;
+  const l = layoutOf(b);
+  if (!l || b.length < l.angleRolling + 12) return null;
   const angle = (o: number) => {
     const raw = u32be(b, o);
     if (raw === 0xffffffff) return null;
     return (raw | 0) / 65536;
   };
-  const roll = angle(OFF.angleRolling);
+  const roll = angle(l.angleRolling);
   if (roll == null) return null;
-  const pitch = angle(OFF.anglePitching);
-  const yaw = angle(OFF.angleYawing);
+  const pitch = angle(l.angleRolling + 4);
+  const yaw = angle(l.angleRolling + 8);
   return { roll, pitch: pitch ?? 0, yaw: yaw ?? 0, hasPitch: pitch != null, hasYaw: yaw != null };
+}
+
+function zoomWindow(b: ArrayLike<number>): LiveViewZoomWindow | null {
+  if (b.length < OFF.displayCenterY + 2) return null;
+  const w: LiveViewZoomWindow = {
+    wholeWidth: u16be(b, OFF.wholeWidth),
+    wholeHeight: u16be(b, OFF.wholeHeight),
+    width: u16be(b, OFF.displayAreaWidth),
+    height: u16be(b, OFF.displayAreaHeight),
+    centerX: u16be(b, OFF.displayCenterX),
+    centerY: u16be(b, OFF.displayCenterY),
+  };
+  return w.width > 0 && w.height > 0 ? w : null;
+}
+
+/** The window is smaller than the whole frame: the body sends a magnified picture. */
+export const isZoomEnlarged = (w: LiveViewZoomWindow | null | undefined) =>
+  !!w && w.width > 0 && w.height > 0 && w.wholeWidth > 0 && w.wholeHeight > 0 && (w.width < w.wholeWidth || w.height < w.wholeHeight);
+
+/** AF boxes moved into the magnified picture's coordinates; boxes outside it are dropped. */
+export function zoomedFocus(w: LiveViewZoomWindow, f: LiveViewFocus): LiveViewFocus {
+  const ox = w.centerX - Math.trunc(w.width / 2);
+  const oy = w.centerY - Math.trunc(w.height / 2);
+  const boxes: LiveViewAfBox[] = [];
+  let selected: number | null = null;
+  f.boxes.forEach((box, i) => {
+    const x = box.centerX - ox;
+    const y = box.centerY - oy;
+    const hw = Math.trunc(box.width / 2);
+    const hh = Math.trunc(box.height / 2);
+    if (x + hw < 0 || y + hh < 0 || x - hw > w.width || y - hh > w.height) return;
+    if (f.selectedBoxIndex === i) selected = boxes.length;
+    boxes.push({ centerX: x, centerY: y, width: box.width, height: box.height });
+  });
+  return { ...f, coordinateWidth: w.width, coordinateHeight: w.height, selectedBoxIndex: selected, boxes };
+}
+
+/** A point in the magnified picture back in whole-frame AF coordinates (for ChangeAfArea). */
+export function zoomedWholePoint(w: LiveViewZoomWindow, x: number, y: number): { x: number; y: number } {
+  const ox = w.centerX - Math.trunc(w.width / 2);
+  const oy = w.centerY - Math.trunc(w.height / 2);
+  return { x: Math.min(Math.max(ox + x, 0), w.wholeWidth), y: Math.min(Math.max(oy + y, 0), w.wholeHeight) };
 }
 
 function focus(b: ArrayLike<number>): LiveViewFocus | null {
@@ -181,7 +268,17 @@ function focus(b: ArrayLike<number>): LiveViewFocus | null {
 /** Decodes a header (or a whole object; the header slice is taken first). */
 export function parseLiveViewHeader(objOrHeader: ArrayLike<number>): LiveViewHeader {
   const b = liveViewHeaderBytes(objOrHeader);
-  return { timecode: timecode(b), isRecording: recording(b), level: level(b), sound: sound(b), rotation: rotation(b), focus: focus(b) };
+  return {
+    timecode: timecode(b),
+    isRecording: recording(b),
+    level: level(b),
+    sound: sound(b),
+    rotation: rotation(b),
+    focus: focus(b),
+    remainingRecordMs: remainingRecordMs(b),
+    zoomWindow: zoomWindow(b),
+    focusDriving: b.length > OFF.focusDriving ? b[OFF.focusDriving] === 1 : null,
+  };
 }
 
 /** Wraps a 0–360° angle to −180…180 (359.5 → −0.5). */

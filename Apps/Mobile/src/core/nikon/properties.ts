@@ -129,7 +129,12 @@ export function exposureBiasStops(raw: number): number | null {
 
 /** `ExposureProgramMode` 0x500E short label. */
 export function exposureProgramShort(raw: number): string {
-  const names: Record<number, string> = { 1: 'M', 2: 'P', 3: 'A', 4: 'S', 0x8010: 'Auto' };
+  const names: Record<number, string> = {
+    1: 'M', 2: 'P', 3: 'A', 4: 'S', 0x8010: 'Auto', 0x8011: 'Portrait', 0x8012: 'Landscape', 0x8013: 'Macro', 0x8014: 'Sports',
+    0x8015: 'Night', 0x8016: 'Night LS', 0x8017: 'Kids', 0x8018: 'Scene', 0x8019: 'Effects',
+    // The U banks run their UserMode (0xD0FC) program (OpenCine 871780a6).
+    0x8050: 'U1', 0x8051: 'U2', 0x8052: 'U3', 0x8053: 'U4',
+  };
   return names[raw] ?? `0x${raw.toString(16)}`;
 }
 
