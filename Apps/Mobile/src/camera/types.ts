@@ -126,6 +126,11 @@ export interface ConnectionState {
    * session asks again every 5 s without spending its attempts (`src/core/connection/sessionRecovery.ts`).
    */
   recordingHold?: boolean;
+  /**
+   * Optional (additive). How fast this link reads the card, from finished downloads of 4 MB or more
+   * (bytes per second; OpenCine `a6b02f38`, `src/core/media/linkSpeed.ts`). Absent until measured.
+   */
+  cardRead?: { latest: number; peak: number; overUSB: boolean };
 }
 
 export type ShootingMode =

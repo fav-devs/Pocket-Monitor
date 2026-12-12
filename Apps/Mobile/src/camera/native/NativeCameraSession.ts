@@ -43,6 +43,7 @@ import { CameraSoftAP, CameraSoftAPSwitch } from '@/core/connection/cameraSoftAP
 import { FeedWatchdog, type WatchdogAction } from '@/core/connection/feedWatchdog';
 import { CameraPathRecovery } from '@/core/connection/pathRecovery';
 import { RecoveryAttempts } from '@/core/connection/sessionRecovery';
+import { MediaReadSpeedLog } from '@/core/media/linkSpeed';
 import { type CameraConnectionPhase, ConnectTimeline, toUIConnectionPhase } from '@/core/connection/phase';
 import { DumlNotificationAssembler } from '@/core/duml/assembler';
 import { decodeFrame, type DumlFrame, encodeFrame, isLiveCameraControl, isLiveCameraRead } from '@/core/duml/frame';
@@ -235,6 +236,8 @@ export class NativeCameraSession implements CameraSession {
   private readonly recoveryAttempts = new RecoveryAttempts(2);
   /** The next `connect` is a recovery (or the overlay's Retry), so the episode's budget and copy carry on. */
   private connectFromRecovery = false;
+  /** This link's measured card reads (OpenCine a6b02f38); a new connect starts over. */
+  private readonly readSpeed = new MediaReadSpeedLog();
   /** The app is in the background: recovery waits (`holdRecovery`). */
   private recoveryHeld = false;
   /** Why a recovery came due while held; it runs on return. */
@@ -527,6 +530,7 @@ export class NativeCameraSession implements CameraSession {
     // The operator's own connect starts a fresh budget; a recovery or Retry carries the episode on.
     if (!this.connectFromRecovery) this.recoveryAttempts.reset();
     this.connectFromRecovery = false;
+    this.readSpeed.reset();
     await this.teardown({ leaveWifi: false });
     this.check(token);
     this.lastTarget = target;
@@ -2384,8 +2388,10 @@ export class NativeCameraSession implements CameraSession {
     for (const resource of this.mediaMemo.resourcesFor(file, path, this.singleSdStorage)) {
       if (generation != null && generation !== this.connectionGeneration) throw new MediaListingRetired();
       try {
+        const began = this.now();
         const got = await store.download(resource.url, area, local, { onProgress });
         if (generation != null && generation !== this.connectionGeneration) throw new MediaListingRetired();
+        this.noteCardRead(got.size, (this.now() - began) / 1000);
         this.mediaMemo.remember(resource.storage, file.path);
         this.log(`media: fetched ${path} storage=${resource.storage} bytes=${got.size}`);
         return got;
@@ -2398,6 +2404,13 @@ export class NativeCameraSession implements CameraSession {
       }
     }
     throw last;
+  }
+
+  /** A finished read of 4 MB or more measures how fast this link reads the card. */
+  private noteCardRead(bytes: number, seconds: number): void {
+    if (this.readSpeed.record(bytes, seconds, false) == null) return;
+    const speed = this.readSpeed.speed;
+    if (speed) this.setConnection({ cardRead: speed });
   }
 
   /** A token for "the link these bytes were asked over is still the one we have". */
